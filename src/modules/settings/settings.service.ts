@@ -407,6 +407,7 @@ export class SettingsService {
       hotline: all.hotline,
       support_email: all.support_email,
       working_hours: all.working_hours,
+      faqs_list: all.faqs_list,
       zalo_url: all.zalo_url,
       fanpage_url: all.fanpage_url,
       community_group_url: all.community_group_url,
