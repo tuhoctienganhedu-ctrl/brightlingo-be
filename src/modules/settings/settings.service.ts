@@ -338,15 +338,11 @@ export class SettingsService {
         : '';
 
     return {
-      // 1. Branding & Payment
+      // 1. Branding & Liên hệ
       site_name: map.site_name || 'EngNest',
       hotline: map.hotline || map.support_phone || '1900 8989',
       support_email: map.support_email || 'hotro@engnest.vn',
       working_hours: map.working_hours || '8:00–21:00 hằng ngày',
-      vietqr_bank_code: map.vietqr_bank_code || map.bank_name || 'MBBANK',
-      vietqr_account_number: map.vietqr_account_number || map.account_number || '0399046519',
-      vietqr_account_name: map.vietqr_account_name || map.account_name || 'HA VAN MANH',
-      order_code_prefix: map.order_code_prefix || 'EN',
       email_sender_name: map.email_sender_name || 'EngNest Support',
       email_sender_address: map.email_sender_address || 'hotro@engnest.vn',
       delivery_email_subject: map.delivery_email_subject || '[EngNest] Khóa học {ten_khoa_hoc} của bạn đã sẵn sàng',
@@ -465,19 +461,12 @@ export class SettingsService {
       company_name: 'BRANDING',
       tax_id: 'BRANDING',
       company_address: 'BRANDING',
-      vietqr_bank_code: 'PAYMENT',
-      bank_name: 'PAYMENT',
-      vietqr_account_number: 'PAYMENT',
-      account_number: 'PAYMENT',
-      vietqr_account_name: 'PAYMENT',
-      order_code_prefix: 'PAYMENT',
       email_sender_name: 'EMAIL',
       email_sender_address: 'EMAIL',
       delivery_email_subject: 'EMAIL',
       delivery_email_body: 'EMAIL',
       faqs_list: 'FAQ',
       policies_content: 'POLICY',
-      account_name: 'PAYMENT',
       homepage_sections: 'LAYOUT',
       banners: 'LAYOUT',
       meta_title: 'SEO',
@@ -521,35 +510,11 @@ export class SettingsService {
           [group, key, strVal],
         );
 
-        // Đồng bộ khóa cũ trong DB nếu cập nhật hotline hoặc ngân hàng
+        // Đồng bộ khóa cũ trong DB nếu cập nhật hotline
         if (key === 'hotline') {
           await this.db.query(
             `INSERT INTO settings (group_name, key, value, updated_at)
              VALUES ('SUPPORT', 'support_phone', $1, NOW())
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-            [strVal],
-          );
-        }
-        if (key === 'vietqr_bank_code') {
-          await this.db.query(
-            `INSERT INTO settings (group_name, key, value, updated_at)
-             VALUES ('PAYMENT', 'bank_name', $1, NOW())
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-            [strVal],
-          );
-        }
-        if (key === 'vietqr_account_number') {
-          await this.db.query(
-            `INSERT INTO settings (group_name, key, value, updated_at)
-             VALUES ('PAYMENT', 'account_number', $1, NOW())
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-            [strVal],
-          );
-        }
-        if (key === 'vietqr_account_name') {
-          await this.db.query(
-            `INSERT INTO settings (group_name, key, value, updated_at)
-             VALUES ('PAYMENT', 'account_name', $1, NOW())
              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
             [strVal],
           );
