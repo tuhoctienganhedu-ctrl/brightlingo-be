@@ -1,6 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DatabaseService } from '@/core/database';
 import { AuditService } from '@/modules/audit/audit.service';
+import {
+  DEFAULT_FAQ_LIST,
+  mergeLandingContent,
+  type LandingContentConfig,
+} from './landing-content.defaults';
 
 export interface HomepageSectionConfig {
   id: string;
@@ -56,33 +61,68 @@ export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionConfig[] = [
     id: 'hero',
     order: 2,
     name: 'Banner chính (Hero)',
-    description: 'Ảnh + tiêu đề + nút',
+    description: 'Ảnh bìa Ebook + tiêu đề + nút CTA + quà tặng',
+    enabled: true,
+  },
+  {
+    id: 'pain_causes',
+    order: 3,
+    name: 'Nỗi đau & 3 nguyên nhân',
+    description: '6 nỗi đau người học, 3 nguyên nhân gốc rễ & trích dẫn',
+    enabled: true,
+  },
+  {
+    id: 'connected_speech',
+    order: 4,
+    name: 'Demo tiếng Anh thật',
+    description: 'Tương tác so sánh sách giáo khoa và người bản xứ nói',
+    enabled: true,
+  },
+  {
+    id: 'author_feedback',
+    order: 5,
+    name: 'Tác giả & Phản hồi người đọc',
+    description: 'Câu chuyện Trịnh Nhung & ảnh chụp tin nhắn học viên',
+    enabled: true,
+  },
+  {
+    id: 'roadmap_audience',
+    order: 6,
+    name: 'Lộ trình, Một ngày & Đối tượng',
+    description: 'Lộ trình 3 giai đoạn, đường cong học tập, Sáng/Chiều/Tối',
+    enabled: true,
+  },
+  {
+    id: 'book_content_gifts',
+    order: 7,
+    name: '12 chương, Đọc thử & Quà tặng',
+    description: 'Mục lục 12 chương, đọc thử Chương 1, 2 quà tặng & trọn bộ',
     enabled: true,
   },
   {
     id: 'courses',
-    order: 3,
-    name: 'Khóa nổi bật & danh sách',
+    order: 8,
+    name: 'Ebook & Khóa học nổi bật',
     description: 'Lấy từ menu Khóa học',
     enabled: true,
   },
   {
     id: 'how_to_buy',
-    order: 4,
-    name: 'Mua hàng 3 bước',
-    description: 'Nội dung cố định',
+    order: 9,
+    name: 'Mua Ebook & Khóa học 3 bước',
+    description: 'Hướng dẫn thanh toán VietQR tự động',
     enabled: true,
   },
   {
     id: 'community',
-    order: 5,
-    name: 'Cộng đồng Facebook',
-    description: 'Ảnh, link nhóm, số thành viên',
+    order: 10,
+    name: 'Cộng đồng cùng học',
+    description: 'Ảnh, link nhóm Facebook, số thành viên',
     enabled: true,
   },
   {
     id: 'blog',
-    order: 6,
+    order: 11,
     name: 'Góc chia sẻ (Bài viết)',
     description: 'Mở ở giai đoạn 2',
     enabled: false,
@@ -90,19 +130,52 @@ export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionConfig[] = [
   },
   {
     id: 'faq',
-    order: 7,
+    order: 12,
     name: 'Hỏi đáp & Chính sách',
     description: 'Lấy từ menu Chính sách & Hỏi đáp',
     enabled: true,
   },
   {
     id: 'consultation',
-    order: 8,
-    name: 'Form tư vấn',
+    order: 13,
+    name: 'CTA cuối & Form tư vấn',
     description: 'Gửi về menu Yêu cầu tư vấn',
     enabled: true,
   },
 ];
+
+export function mergeHomepageSections(
+  savedSections: HomepageSectionConfig[] | null | undefined,
+): HomepageSectionConfig[] {
+  if (!Array.isArray(savedSections) || savedSections.length === 0) {
+    return DEFAULT_HOMEPAGE_SECTIONS.map((section) => ({ ...section }));
+  }
+
+  const savedById = new Map(savedSections.map((section) => [section.id, section]));
+  const mergedList: HomepageSectionConfig[] = [];
+
+  for (const defaultSection of DEFAULT_HOMEPAGE_SECTIONS) {
+    const existing = savedById.get(defaultSection.id);
+    if (existing) {
+      mergedList.push({
+        ...defaultSection,
+        ...existing,
+      });
+    } else {
+      mergedList.push({ ...defaultSection });
+    }
+  }
+
+  // Bảo toàn thứ tự đã lưu cho các mục cũ, đồng thời tự sắp xếp lại liên tục 1..N
+  const hasAllDefaultIds = DEFAULT_HOMEPAGE_SECTIONS.every((s) => savedById.has(s.id));
+  if (hasAllDefaultIds) {
+    return [...mergedList]
+      .sort((a, b) => a.order - b.order)
+      .map((section, index) => ({ ...section, order: index + 1 }));
+  }
+
+  return mergedList.map((section, index) => ({ ...section, order: index + 1 }));
+}
 
 export const DEFAULT_BANNERS: BannerItemConfig[] = [
   {
@@ -117,12 +190,13 @@ export const DEFAULT_BANNERS: BannerItemConfig[] = [
     status: 'active',
     desktopImage: '',
     mobileImage: '',
-    altText: 'Học viên EngNest học tiếng Anh tại nhà',
-    title: 'Tự học tiếng Anh tại nhà',
+    altText: 'Bìa ebook Tôi tự học tiếng Anh của Trịnh Nhung',
+    title:
+      'Học tiếng Anh bao năm vẫn chưa dám mở miệng? – Không phải bạn thiếu năng khiếu.',
     subtitle:
-      'Khóa học dạng video, tài liệu PDF tiện lợi, dùng được ngay. Mua một lần, nhận link học qua email trong vài phút, học trọn đời – không cần tạo tài khoản.',
-    badgeText: 'Tiếng Anh thực chiến cho người Việt',
-    ctaText: 'Xem các khóa học',
+      'Chỉ là chưa ai chỉ bạn cách tự tạo ra môi trường tiếng Anh ngay trong ngày thường của mình. “Tôi tự học tiếng Anh” là lộ trình 6 tháng, mỗi ngày ít nhất 30 phút, của một người mẹ 3 con từng học một mình ở Việt Nam, khi xung quanh không có ai nói tiếng Anh.',
+    badgeText: 'Ebook + 2 quà tặng + cộng đồng cùng học',
+    ctaText: 'Nhận ebook + quà tặng · 199.000đ',
     ctaLink: '/#khoa-hoc-noi-bat',
     openInNewTab: false,
   },
@@ -196,8 +270,12 @@ export const DEFAULT_BANNERS: BannerItemConfig[] = [
     status: 'active',
     desktopImage: '',
     mobileImage: '',
-    altText: 'Cộng đồng Dạy con tiếng Anh tự nhiên',
-    title: 'Tham gia nhóm Dạy con tiếng Anh tự nhiên',
+    altText: 'Cộng đồng cùng học Tôi tự học tiếng Anh',
+    badgeText: 'Cộng đồng',
+    title:
+      'Phương pháp là tự học. Nhưng giữ được thói quen thì dễ hơn khi có người đi cùng.',
+    subtitle:
+      'Khi mua ebook, bạn được vào cộng đồng cùng học và thực hành các phương pháp trong sách. Bạn không phải đi qua đoạn đường cong còn phẳng một mình.',
     ctaText: 'Tham gia nhóm Facebook',
     ctaLink: 'https://facebook.com/groups/',
     openInNewTab: true,
@@ -318,11 +396,21 @@ export class SettingsService {
       missingSeoImageCount = 0;
     }
 
-    const homepageSections = this.parseJsonSafe<HomepageSectionConfig[]>(
+    const rawHomepageSections = this.parseJsonSafe<HomepageSectionConfig[]>(
       map.homepage_sections,
       DEFAULT_HOMEPAGE_SECTIONS,
     );
+    const homepageSections = mergeHomepageSections(rawHomepageSections);
     const banners = this.parseJsonSafe<BannerItemConfig[]>(map.banners, DEFAULT_BANNERS);
+    const rawLandingContent = this.parseJsonSafe<Partial<LandingContentConfig> | null>(
+      map.landing_content,
+      null,
+    );
+    const landingContent = mergeLandingContent(rawLandingContent);
+    const faqsList =
+      map.faqs_list !== undefined
+        ? this.parseJsonSafe(map.faqs_list, DEFAULT_FAQ_LIST)
+        : DEFAULT_FAQ_LIST;
     const redirects301 = this.parseJsonSafe<Redirect301Item[]>(
       map.redirects_301,
       DEFAULT_REDIRECTS_301,
@@ -347,7 +435,7 @@ export class SettingsService {
       email_sender_address: map.email_sender_address || 'hotro@engnest.vn',
       delivery_email_subject: map.delivery_email_subject || '[EngNest] Khóa học {ten_khoa_hoc} của bạn đã sẵn sàng',
       delivery_email_body: map.delivery_email_body || 'Chào {ho_ten},\n\nCảm ơn bạn đã đăng ký khóa học {ten_khoa_hoc}. Vui lòng mở link sau để bắt đầu học:\n{link_drive}',
-      faqs_list: this.parseJsonSafe(map.faqs_list, []),
+      faqs_list: faqsList,
       policies_content: this.parseJsonSafe(map.policies_content, {}),
 
       // 2. Liên kết, mạng xã hội & cộng đồng
@@ -365,6 +453,7 @@ export class SettingsService {
       homepage_sections: homepageSections,
       banners,
       active_banners: this.resolveActiveBannersByPosition(banners),
+      landing_content: landingContent,
 
       // 4. SEO & Google (Task H4)
       meta_title:
@@ -438,6 +527,7 @@ export class SettingsService {
       homepage_sections: all.homepage_sections,
       banners: all.banners,
       active_banners: all.active_banners,
+      landing_content: all.landing_content,
     };
   }
 
@@ -470,6 +560,7 @@ export class SettingsService {
       policies_content: 'POLICY',
       homepage_sections: 'LAYOUT',
       banners: 'LAYOUT',
+      landing_content: 'LAYOUT',
       meta_title: 'SEO',
       meta_description: 'SEO',
       google_site_verification: 'SEO',
