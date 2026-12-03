@@ -1,4 +1,11 @@
-import { Injectable, NotFoundException, BadRequestException, OnModuleInit, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+  OnModuleInit,
+  Logger,
+} from '@nestjs/common';
 import { DatabaseService } from '@/core/database';
 import { SecurityUtil } from '@/common/security/security.util';
 import { AuditService } from '@/modules/audit/audit.service';
@@ -45,7 +52,22 @@ export class CoursesService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
+    await this.ensureCategoriesVisibilityColumn();
     await this.cleanupCourseData();
+  }
+
+  private async ensureCategoriesVisibilityColumn() {
+    try {
+      await this.db.query(
+        `ALTER TABLE categories ADD COLUMN IF NOT EXISTS is_hidden BOOLEAN NOT NULL DEFAULT false`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Không thể tự động kiểm tra cột is_hidden trên bảng categories: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /**
@@ -225,20 +247,321 @@ export class CoursesService implements OnModuleInit {
     }
   }
 
-  // Lấy danh sách danh mục (Categories)
-  async getCategories() {
+  private normalizeCategorySlug(rawText: string): string {
+    return rawText
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9\s-]/g, '')
+      .replace(/\s+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 50);
+  }
+
+  // Lấy danh sách danh mục (Categories) kèm số lượng khóa học đang sử dụng
+  async getCategories(includeHidden: boolean = false) {
+    const whereClause = includeHidden
+      ? ''
+      : 'WHERE COALESCE(cat.is_hidden, false) = false';
+
     const res = await this.db.query(
-      `SELECT id, name, slug, description, display_order 
-       FROM categories 
-       ORDER BY display_order ASC`,
+      `SELECT cat.id,
+              cat.name,
+              cat.slug,
+              cat.description,
+              COALESCE(cat.display_order, 0)::int AS display_order,
+              COALESCE(cat.is_hidden, false) AS is_hidden,
+              cat.created_at,
+              COUNT(c.id) FILTER (WHERE c.deleted_at IS NULL)::int AS course_count
+       FROM categories cat
+       LEFT JOIN courses c ON c.category_id = cat.id
+       ${whereClause}
+       GROUP BY cat.id, cat.name, cat.slug, cat.description, cat.display_order, cat.is_hidden, cat.created_at
+       ORDER BY COALESCE(cat.display_order, 0) ASC, cat.created_at ASC`,
     );
 
     return res.rows.map((row) => ({
       id: row.id,
       name: row.name,
       slug: row.slug,
-      description: row.description,
+      description: row.description || '',
+      display_order: Number(row.display_order ?? 0),
+      is_hidden: Boolean(row.is_hidden),
+      course_count: Number(row.course_count ?? 0),
+      created_at: row.created_at,
     }));
+  }
+
+  // Tạo danh mục khóa học mới (Admin)
+  async createCategory(
+    data: { name?: string; slug?: string; description?: string; display_order?: number },
+    adminUser?: { id?: number | string; sub?: number | string; name?: string; email?: string },
+  ) {
+    const name = SecurityUtil.sanitizeText(data?.name || '').trim();
+    if (!name) {
+      throw new BadRequestException('Vui lòng nhập tên danh mục.');
+    }
+    if (name.length > 100) {
+      throw new BadRequestException('Tên danh mục không được vượt quá 100 ký tự.');
+    }
+
+    const rawSlugInput = SecurityUtil.sanitizeText(data?.slug || '').trim() || name;
+    const slug = this.normalizeCategorySlug(rawSlugInput);
+    if (!slug) {
+      throw new BadRequestException('Đường dẫn (slug) danh mục không hợp lệ.');
+    }
+    if (RESERVED_COURSE_SLUGS.has(slug)) {
+      throw new BadRequestException(
+        `Đường dẫn "${slug}" trùng với route hệ thống được bảo lưu. Vui lòng chọn slug khác.`,
+      );
+    }
+
+    const existingRes = await this.db.query(
+      `SELECT id FROM categories WHERE id = $1 OR slug = $2 LIMIT 1`,
+      [slug, slug],
+    );
+    if (existingRes.rows.length > 0) {
+      throw new ConflictException(`Danh mục với đường dẫn "${slug}" đã tồn tại.`);
+    }
+
+    const description = SecurityUtil.sanitizeText(data?.description || '').trim();
+    const orderNum =
+      data?.display_order !== undefined && Number.isFinite(Number(data.display_order))
+        ? Math.max(0, Math.floor(Number(data.display_order)))
+        : 0;
+
+    const inserted = await this.db.query(
+      `INSERT INTO categories (id, name, slug, description, display_order)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, name, slug, description, display_order, created_at`,
+      [slug, name, slug, description || null, orderNum],
+    );
+
+    const created = inserted.rows[0];
+    const adminIdNum =
+      adminUser?.id || adminUser?.sub ? Number(adminUser.id || adminUser.sub) : undefined;
+    await this.auditService.log({
+      adminId: adminIdNum,
+      adminName: adminUser?.name || adminUser?.email || 'Admin',
+      action: 'CREATE_CATEGORY',
+      targetEntity: 'categories',
+      targetId: created.id,
+      details: { name: created.name, slug: created.slug, display_order: created.display_order },
+    });
+
+    return {
+      id: created.id,
+      name: created.name,
+      slug: created.slug,
+      description: created.description || '',
+      display_order: Number(created.display_order ?? 0),
+      is_hidden: false,
+      course_count: 0,
+      created_at: created.created_at,
+    };
+  }
+
+  // Ẩn / Hiện danh mục khóa học (Chặn ẩn nếu đang có khóa học thuộc danh mục)
+  async setCategoryVisibility(
+    id: string,
+    isHidden: boolean,
+    adminUser?: { id?: number | string; sub?: number | string; name?: string; email?: string },
+  ) {
+    const existingRes = await this.db.query(
+      `SELECT id, name, slug, description, COALESCE(display_order, 0)::int AS display_order
+       FROM categories WHERE id = $1 LIMIT 1`,
+      [id],
+    );
+    if (existingRes.rows.length === 0) {
+      throw new NotFoundException('Không tìm thấy danh mục.');
+    }
+
+    const usageRes = await this.db.query(
+      `SELECT COUNT(*)::int AS total FROM courses WHERE category_id = $1 AND deleted_at IS NULL`,
+      [id],
+    );
+    const activeCoursesCount = Number(usageRes.rows[0]?.total ?? 0);
+
+    if (isHidden && activeCoursesCount > 0) {
+      throw new BadRequestException(
+        `Không thể ẩn danh mục “${existingRes.rows[0].name}” vì đang có ${activeCoursesCount} khóa học thuộc danh mục này. Vui lòng chuyển danh mục cho các khóa học đó trước.`,
+      );
+    }
+
+    const updated = await this.db.query(
+      `UPDATE categories
+       SET is_hidden = $1
+       WHERE id = $2
+       RETURNING id, name, slug, description, display_order, is_hidden, created_at`,
+      [Boolean(isHidden), id],
+    );
+
+    const row = updated.rows[0];
+    const adminIdNum =
+      adminUser?.id || adminUser?.sub ? Number(adminUser.id || adminUser.sub) : undefined;
+    await this.auditService.log({
+      adminId: adminIdNum,
+      adminName: adminUser?.name || adminUser?.email || 'Admin',
+      action: isHidden ? 'HIDE_CATEGORY' : 'SHOW_CATEGORY',
+      targetEntity: 'categories',
+      targetId: row.id,
+      details: { name: row.name, is_hidden: Boolean(row.is_hidden) },
+    });
+
+    return {
+      id: row.id,
+      name: row.name,
+      slug: row.slug,
+      description: row.description || '',
+      display_order: Number(row.display_order ?? 0),
+      is_hidden: Boolean(row.is_hidden),
+      course_count: activeCoursesCount,
+      created_at: row.created_at,
+    };
+  }
+
+  // Cập nhật danh mục khóa học (Admin)
+  async updateCategory(
+    id: string,
+    data: { name?: string; slug?: string; description?: string; display_order?: number },
+    adminUser?: { id?: number | string; sub?: number | string; name?: string; email?: string },
+  ) {
+    const existingRes = await this.db.query(
+      `SELECT id, name, slug, description, display_order FROM categories WHERE id = $1 LIMIT 1`,
+      [id],
+    );
+    if (existingRes.rows.length === 0) {
+      throw new NotFoundException('Không tìm thấy danh mục cần cập nhật.');
+    }
+
+    const current = existingRes.rows[0];
+    const name =
+      data?.name !== undefined
+        ? SecurityUtil.sanitizeText(data.name).trim()
+        : current.name;
+    if (!name) {
+      throw new BadRequestException('Vui lòng nhập tên danh mục.');
+    }
+    if (name.length > 100) {
+      throw new BadRequestException('Tên danh mục không được vượt quá 100 ký tự.');
+    }
+
+    const nextSlug =
+      data?.slug !== undefined && data.slug.trim()
+        ? this.normalizeCategorySlug(SecurityUtil.sanitizeText(data.slug))
+        : current.slug;
+    if (!nextSlug) {
+      throw new BadRequestException('Đường dẫn (slug) danh mục không hợp lệ.');
+    }
+    if (RESERVED_COURSE_SLUGS.has(nextSlug)) {
+      throw new BadRequestException(
+        `Đường dẫn "${nextSlug}" trùng với route hệ thống được bảo lưu.`,
+      );
+    }
+
+    const dupRes = await this.db.query(
+      `SELECT id FROM categories WHERE slug = $1 AND id <> $2 LIMIT 1`,
+      [nextSlug, id],
+    );
+    if (dupRes.rows.length > 0) {
+      throw new ConflictException(`Đường dẫn "${nextSlug}" đã được sử dụng bởi danh mục khác.`);
+    }
+
+    const description =
+      data?.description !== undefined
+        ? SecurityUtil.sanitizeText(data.description).trim()
+        : current.description || '';
+    const displayOrder =
+      data?.display_order !== undefined && Number.isFinite(Number(data.display_order))
+        ? Math.max(0, Math.floor(Number(data.display_order)))
+        : Number(current.display_order ?? 0);
+
+    const updated = await this.db.query(
+      `UPDATE categories
+       SET name = $1, slug = $2, description = $3, display_order = $4
+       WHERE id = $5
+       RETURNING id, name, slug, description, display_order, created_at`,
+      [name, nextSlug, description || null, displayOrder, id],
+    );
+
+    // Đồng bộ tên danh mục hiển thị trên các khóa học thuộc danh mục này
+    if (name !== current.name) {
+      await this.db.query(
+        `UPDATE courses SET category_name = $1 WHERE category_id = $2`,
+        [name, id],
+      );
+    }
+
+    const row = updated.rows[0];
+    const adminIdNum =
+      adminUser?.id || adminUser?.sub ? Number(adminUser.id || adminUser.sub) : undefined;
+    await this.auditService.log({
+      adminId: adminIdNum,
+      adminName: adminUser?.name || adminUser?.email || 'Admin',
+      action: 'UPDATE_CATEGORY',
+      targetEntity: 'categories',
+      targetId: row.id,
+      details: { name: row.name, slug: row.slug, display_order: row.display_order },
+    });
+
+    const countRes = await this.db.query(
+      `SELECT COUNT(*)::int AS total FROM courses WHERE category_id = $1 AND deleted_at IS NULL`,
+      [id],
+    );
+
+    return {
+      id: row.id,
+      name: row.name,
+      slug: row.slug,
+      description: row.description || '',
+      display_order: Number(row.display_order ?? 0),
+      course_count: Number(countRes.rows[0]?.total ?? 0),
+      created_at: row.created_at,
+    };
+  }
+
+  // Xóa danh mục khóa học (Chặn nếu còn khóa học đang thuộc danh mục)
+  async deleteCategory(
+    id: string,
+    adminUser?: { id?: number | string; sub?: number | string; name?: string; email?: string },
+  ) {
+    const existingRes = await this.db.query(
+      `SELECT id, name, slug FROM categories WHERE id = $1 LIMIT 1`,
+      [id],
+    );
+    if (existingRes.rows.length === 0) {
+      throw new NotFoundException('Không tìm thấy danh mục cần xóa.');
+    }
+
+    const usageRes = await this.db.query(
+      `SELECT COUNT(*)::int AS total FROM courses WHERE category_id = $1 AND deleted_at IS NULL`,
+      [id],
+    );
+    const activeCoursesCount = Number(usageRes.rows[0]?.total ?? 0);
+    if (activeCoursesCount > 0) {
+      throw new BadRequestException(
+        `Không thể xóa danh mục này vì đang có ${activeCoursesCount} khóa học sử dụng. Hãy chuyển danh mục của các khóa học đó trước.`,
+      );
+    }
+
+    await this.db.query(`DELETE FROM categories WHERE id = $1`, [id]);
+
+    const adminIdNum =
+      adminUser?.id || adminUser?.sub ? Number(adminUser.id || adminUser.sub) : undefined;
+    await this.auditService.log({
+      adminId: adminIdNum,
+      adminName: adminUser?.name || adminUser?.email || 'Admin',
+      action: 'DELETE_CATEGORY',
+      targetEntity: 'categories',
+      targetId: id,
+      details: { name: existingRes.rows[0].name, slug: existingRes.rows[0].slug },
+    });
+
+    return { success: true, id };
   }
 
   // Lấy chi tiết 1 khóa học theo id hoặc slug
