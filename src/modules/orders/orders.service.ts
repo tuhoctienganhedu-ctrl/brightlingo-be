@@ -221,6 +221,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
 
     // 4. Gọi PaymentsService để tạo Link thanh toán & VietQR chính thức qua PayOS
     const paymentInfo = await this.paymentsService.createPaymentLink({
+      orderId,
       orderCode: numericOrderCode,
       amount: totalAmount,
       description: orderCodeStr.replace("-", " "),
@@ -349,12 +350,13 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
     };
 
-    // Khi đã thanh toán (PAID), tự động lấy link Google Drive tài liệu
-    // Bảo mật N-01: Chỉ trả resourceLink khi:
+    // Khi đã thanh toán (PAID), tự động lấy link tài liệu & link cộng đồng học viên
+    // Bảo mật N-01: Chỉ trả resourceLink & communityLink khi:
     // 1. Truy vấn bằng orderId bí mật (UUID / ID nội bộ mà hệ thống sinh ra lúc tạo đơn)
     // HOẶC 2. Có email đối chiếu khớp với email người mua
-    // Ngăn chặn kẻ xấu đoán mò mã 6 số công khai (EN-xxxxxx) để lấy tài liệu trái phép.
+    // Ngăn chặn kẻ xấu đoán mò mã 6 số công khai (EN-xxxxxx) để lấy tài liệu/link nhóm trái phép.
     let resourceLink: string | undefined = undefined;
+    let communityLink: string | undefined = undefined;
     if (orderRecord.status === 'PAID') {
       const isQueriedBySecretOrderId = (orderIdOrCode === orderRecord.id);
       const isEmailVerified = Boolean(
@@ -368,6 +370,21 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         );
         if (courseQueryResult.rows.length > 0 && courseQueryResult.rows[0].resource_link) {
           resourceLink = courseQueryResult.rows[0].resource_link;
+        }
+
+        const DEFAULT_COMMUNITY_URL = 'https://zolink.vn/cong-dong-tu-hoc-tieng-anh';
+        try {
+          const communityRes = await this.db.query(
+            `SELECT value FROM settings WHERE key = 'community_group_url' LIMIT 1`,
+          );
+          const rawUrl = String(communityRes.rows[0]?.value || '').trim();
+          const isLegacyPlaceholder =
+            !rawUrl ||
+            rawUrl === 'https://facebook.com/groups/' ||
+            rawUrl.includes('facebook.com/groups/tienganhtainha');
+          communityLink = isLegacyPlaceholder ? DEFAULT_COMMUNITY_URL : rawUrl;
+        } catch {
+          communityLink = DEFAULT_COMMUNITY_URL;
         }
       }
     }
@@ -387,6 +404,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       paidAt: orderRecord.paid_at,
       customerEmail: maskEmail(orderRecord.customer_email),
       resourceLink,
+      communityLink,
       // Bỏ customerName khỏi endpoint public để chống dò quét PII người mua
       message:
         orderRecord.status === 'PAID'

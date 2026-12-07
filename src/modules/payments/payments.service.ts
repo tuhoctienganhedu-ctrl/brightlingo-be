@@ -8,6 +8,7 @@ import { PaymentLoggerService } from './payment-logger.service';
 import { BankNotiWebhookDto } from './dto/banknoti-webhook.dto';
 
 export interface CreatePaymentLinkOptions {
+  orderId?: string;
   orderCode: number;
   amount: number;
   description: string;
@@ -63,12 +64,17 @@ export class PaymentsService implements OnModuleInit {
         this.configService.get<string>('app.frontendUrl') ||
         this.configService.get<string>('app.corsOrigins.0', 'http://localhost:3000');
 
+      const cleanFrontendUrl = frontendUrl.replace(/\/$/, '');
+      const defaultReturnUrl = options.orderId
+        ? `${cleanFrontendUrl}/checkout/success?orderId=${encodeURIComponent(options.orderId)}`
+        : `${cleanFrontendUrl}/checkout/success`;
+
       const paymentResponse = await this.payos.paymentRequests.create({
         orderCode: options.orderCode,
         amount: options.amount,
         description: cleanDesc,
-        cancelUrl: options.cancelUrl || `${frontendUrl}/checkout/cancel`,
-        returnUrl: options.returnUrl || `${frontendUrl}/checkout/success`,
+        cancelUrl: options.cancelUrl || `${cleanFrontendUrl}/checkout/cancel`,
+        returnUrl: options.returnUrl || defaultReturnUrl,
         items: options.items || [
           {
             name: 'Khóa học EngNest',

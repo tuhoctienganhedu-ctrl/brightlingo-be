@@ -276,9 +276,9 @@ export const DEFAULT_BANNERS: BannerItemConfig[] = [
       'Phương pháp là tự học. Nhưng giữ được thói quen thì dễ hơn khi có người đi cùng.',
     subtitle:
       'Khi mua ebook, bạn được vào cộng đồng cùng học và thực hành các phương pháp trong sách. Bạn không phải đi qua đoạn đường cong còn phẳng một mình.',
-    ctaText: 'Tham gia nhóm Facebook',
-    ctaLink: 'https://facebook.com/groups/',
-    openInNewTab: true,
+    ctaText: 'Nhận Ebook & vào cộng đồng',
+    ctaLink: '/checkout/toi-tu-hoc-tieng-anh',
+    openInNewTab: false,
   },
   {
     id: 'banner-after-courses',
@@ -438,11 +438,14 @@ export class SettingsService {
       faqs_list: faqsList,
       policies_content: this.parseJsonSafe(map.policies_content, {}),
 
-      // 2. Liên kết, mạng xã hội & cộng đồng
+      // 2. Liên kết, mạng xã hội & cộng đồng (community_group_url là link kín chỉ mở sau thanh toán)
       zalo_url: map.zalo_url || 'https://zalo.me/0989898989',
       fanpage_url: map.fanpage_url || 'https://facebook.com/engnest.vn',
-      community_group_url: map.community_group_url || 'https://facebook.com/groups/tienganhtainha',
-      community_group_name: map.community_group_name || 'Tự học tiếng Anh tại nhà',
+      community_group_url:
+        map.community_group_url && !map.community_group_url.includes('facebook.com/groups/tienganhtainha')
+          ? map.community_group_url
+          : 'https://zolink.vn/cong-dong-tu-hoc-tieng-anh',
+      community_group_name: map.community_group_name || 'Cộng đồng Tự học tiếng Anh',
       community_members: map.community_members || '12.000+',
       youtube_tiktok_url: map.youtube_tiktok_url || '',
       company_name: map.company_name || 'Engnest Education',
@@ -499,7 +502,8 @@ export class SettingsService {
       faqs_list: all.faqs_list,
       zalo_url: all.zalo_url,
       fanpage_url: all.fanpage_url,
-      community_group_url: all.community_group_url,
+      // Bảo mật: Không trả link cộng đồng học viên qua Public Settings (chỉ trả sau khi đơn hàng PAID)
+      community_group_url: '',
       community_group_name: all.community_group_name,
       community_members: all.community_members,
       youtube_tiktok_url: all.youtube_tiktok_url,

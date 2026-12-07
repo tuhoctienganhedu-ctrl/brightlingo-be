@@ -75,6 +75,15 @@ export class EmailService {
             </a>
           </div>
 
+          <div style="background-color: #FFF7ED; border: 1px solid #FDBA74; padding: 18px; margin: 20px 0; border-radius: 10px; text-align: center;">
+            <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: bold; color: #9A3412;">🤝 Tham gia Cộng đồng Tự học tiếng Anh</p>
+            <p style="margin: 0 0 14px 0; font-size: 13px; color: #7C2D12;">Kết nối, thực hành mỗi ngày cùng tác giả và các học viên khác ngay sau khi nhận tài liệu.</p>
+            <a href="{{community_link}}" style="background-color: #EA580C; color: #ffffff; padding: 12px 26px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
+              VÀO NHÓM CỘNG ĐỒNG NGAY
+            </a>
+            <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412; word-break: break-all;">Link dự phòng: <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></p>
+          </div>
+
           <div style="background-color: #F8FAFC; border: 1px dashed #CBD5E1; padding: 14px; border-radius: 8px; font-size: 13px; color: #64748b;">
             <p style="margin: 0 0 6px 0; font-weight: 600; color: #475569;">💡 Lưu ý quan trọng:</p>
             <ul style="margin: 0; padding-left: 20px;">
@@ -90,12 +99,12 @@ export class EmailService {
             <p style="margin: 0;">Hotline / Zalo: <strong>{{support_phone}}</strong> | Email: <strong>{{support_email}}</strong></p>
           </div>
         </div>`,
-        body_text: `Xin chào {{customer_name}},\n\nĐơn hàng #{{order_code}} ({{course_name}}) đã thanh toán thành công với số tiền {{amount_paid}}đ.\n\nTruy cập và tải tài liệu trọn đời tại: {{resource_link}}\n\nHotline hỗ trợ: {{support_phone}} | Email: {{support_email}}`,
+        body_text: `Xin chào {{customer_name}},\n\nĐơn hàng #{{order_code}} ({{course_name}}) đã thanh toán thành công với số tiền {{amount_paid}}đ.\n\nTruy cập và tải tài liệu trọn đời tại: {{resource_link}}\n\nTham gia Cộng đồng Tự học tiếng Anh tại: {{community_link}}\n\nHotline hỗ trợ: {{support_phone}} | Email: {{support_email}}`,
       };
     }
 
     // 3. Render các placeholder theo tài liệu BA Mục 9.3
-    const { supportEmail, supportPhone, siteName } = await this.getBrandingSettings();
+    const { supportEmail, supportPhone, siteName, communityLink } = await this.getBrandingSettings();
     const paymentTime = order.paid_at ? new Date(order.paid_at).toLocaleString('vi-VN') : new Date().toLocaleString('vi-VN');
     const amountPaid = formatVND(order.total_amount);
     const resourceLink = order.resource_link || 'https://pub-7882fb2772604ee8b8c80f6aa7e66d0a.r2.dev/documents/engnest-tieng-anh-giao-tiep-co-ban.pdf';
@@ -116,14 +125,16 @@ export class EmailService {
       '{thoi_gian}': paymentTime,
       '{{resource_link}}': resourceLink, // Render link thật tại backend (BR-11)
       '{link_drive}': resourceLink,
+      '{{community_link}}': communityLink,
+      '{link_cong_dong}': communityLink,
       '{{support_email}}': supportEmail,
       '{{support_phone}}': supportPhone,
       '{{site_name}}': siteName,
     };
 
     let subject = template.subject;
-    let html = template.body_html;
-    let text = template.body_text || '';
+    let html = this.ensureCommunityBlockInHtml(template.body_html, communityLink);
+    let text = this.ensureCommunityBlockInText(template.body_text || '', communityLink);
 
     for (const [key, val] of Object.entries(replacements)) {
       subject = subject.replaceAll(key, val);
@@ -254,26 +265,74 @@ export class EmailService {
     return this.mapTemplateRow(res.rows[0]);
   }
 
+  private ensureCommunityBlockInHtml(rawHtml: string, communityLink: string): string {
+    if (!rawHtml) return rawHtml;
+    if (
+      rawHtml.includes('{{community_link}}') ||
+      rawHtml.includes('{link_cong_dong}') ||
+      rawHtml.includes(communityLink)
+    ) {
+      return rawHtml;
+    }
+
+    const communityCardHtml = `
+  <div style="background-color: #FFF7ED; border: 1px solid #FDBA74; padding: 18px; margin: 20px 0; border-radius: 10px; text-align: center;">
+    <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: bold; color: #9A3412;">🤝 Tham gia Cộng đồng Tự học tiếng Anh</p>
+    <p style="margin: 0 0 14px 0; font-size: 13px; color: #7C2D12;">Kết nối, thực hành mỗi ngày cùng tác giả và các học viên khác ngay sau khi thanh toán.</p>
+    <a href="{{community_link}}" style="background-color: #EA580C; color: #ffffff; padding: 12px 26px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
+      VÀO NHÓM CỘNG ĐỒNG NGAY
+    </a>
+    <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412; word-break: break-all;">Link dự phòng: <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></p>
+  </div>`;
+
+    const hrIdx = rawHtml.indexOf('<hr');
+    if (hrIdx !== -1) {
+      return `${rawHtml.slice(0, hrIdx)}${communityCardHtml}\n${rawHtml.slice(hrIdx)}`;
+    }
+    return `${rawHtml}\n${communityCardHtml}`;
+  }
+
+  private ensureCommunityBlockInText(rawText: string, communityLink: string): string {
+    if (!rawText) return rawText;
+    if (
+      rawText.includes('{{community_link}}') ||
+      rawText.includes('{link_cong_dong}') ||
+      rawText.includes(communityLink)
+    ) {
+      return rawText;
+    }
+    return `${rawText}\n\nTham gia Cộng đồng Tự học tiếng Anh tại: {{community_link}}`;
+  }
+
   // Thông tin thương hiệu/hỗ trợ lấy từ bảng settings (CMS), fallback về cấu hình môi trường.
   private async getBrandingSettings() {
     let supportEmail = this.configService.get<string>('mail.supportEmail', 'hotro@engnest.vn');
     let supportPhone = this.configService.get<string>('mail.supportPhone', '1900 8989');
     let siteName = 'EngNest';
+    let communityLink = 'https://zolink.vn/cong-dong-tu-hoc-tieng-anh';
 
     try {
       const settingsRes = await this.db.query(
-        `SELECT key, value FROM settings WHERE key IN ('support_phone', 'support_email', 'site_name')`,
+        `SELECT key, value FROM settings WHERE key IN ('support_phone', 'support_email', 'site_name', 'community_group_url')`,
       );
       for (const row of settingsRes.rows) {
         if (row.key === 'support_phone' && row.value) supportPhone = row.value;
         if (row.key === 'support_email' && row.value) supportEmail = row.value;
         if (row.key === 'site_name' && row.value) siteName = row.value;
+        if (
+          row.key === 'community_group_url' &&
+          row.value &&
+          row.value !== 'https://facebook.com/groups/' &&
+          !String(row.value).includes('facebook.com/groups/tienganhtainha')
+        ) {
+          communityLink = String(row.value).trim();
+        }
       }
     } catch {
       // Fallback to defaults
     }
 
-    return { supportEmail, supportPhone, siteName };
+    return { supportEmail, supportPhone, siteName, communityLink };
   }
 
   async sendTestEmail(id: string, targetEmail: string) {
@@ -281,29 +340,31 @@ export class EmailService {
       throw new BadRequestException('Vui lòng nhập địa chỉ email nhận thử nghiệm');
     }
     const tpl = await this.getTemplateById(id);
-    const { supportEmail, supportPhone, siteName } = await this.getBrandingSettings();
+    const { supportEmail, supportPhone, siteName, communityLink } = await this.getBrandingSettings();
     const replacements: Record<string, string> = {
       '{{customer_name}}': 'Học viên Thử Nghiệm',
       '{ho_ten}': 'Học viên Thử Nghiệm',
-      '{{course_name}}': 'Khóa học HSK 1-3 Toàn Diện (Bản Test)',
-      '{{course_title}}': 'Khóa học HSK 1-3 Toàn Diện (Bản Test)',
-      '{ten_khoa_hoc}': 'Khóa học HSK 1-3 Toàn Diện (Bản Test)',
-      '{{order_code}}': 'BL-TEST-9999',
-      '{ma_don}': 'BL-TEST-9999',
-      '{{amount_paid}}': '799.000',
-      '{so_tien}': '799.000',
+      '{{course_name}}': 'Ebook “Tôi tự học tiếng Anh” + 2 Quà tặng (Bản Test)',
+      '{{course_title}}': 'Ebook “Tôi tự học tiếng Anh” + 2 Quà tặng (Bản Test)',
+      '{ten_khoa_hoc}': 'Ebook “Tôi tự học tiếng Anh” + 2 Quà tặng (Bản Test)',
+      '{{order_code}}': 'EN-TEST-9999',
+      '{ma_don}': 'EN-TEST-9999',
+      '{{amount_paid}}': '199.000',
+      '{so_tien}': '199.000',
       '{{payment_time}}': new Date().toLocaleString('vi-VN'),
       '{thoi_gian}': new Date().toLocaleString('vi-VN'),
       '{{resource_link}}': 'https://pub-7882fb2772604ee8b8c80f6aa7e66d0a.r2.dev/documents/engnest-tieng-anh-giao-tiep-co-ban.pdf',
       '{link_drive}': 'https://pub-7882fb2772604ee8b8c80f6aa7e66d0a.r2.dev/documents/engnest-tieng-anh-giao-tiep-co-ban.pdf',
+      '{{community_link}}': communityLink,
+      '{link_cong_dong}': communityLink,
       '{{support_email}}': supportEmail,
       '{{support_phone}}': supportPhone,
       '{{site_name}}': siteName,
     };
 
     let subject = `[TEST] ${tpl.subject}`;
-    let html = tpl.body_html;
-    let text = tpl.body_text || '';
+    let html = this.ensureCommunityBlockInHtml(tpl.body_html, communityLink);
+    let text = this.ensureCommunityBlockInText(tpl.body_text || '', communityLink);
     for (const [k, v] of Object.entries(replacements)) {
       subject = subject.replaceAll(k, v);
       html = html.replaceAll(k, v);
