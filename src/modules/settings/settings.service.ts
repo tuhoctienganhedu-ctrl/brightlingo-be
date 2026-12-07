@@ -102,8 +102,8 @@ export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionConfig[] = [
   {
     id: 'courses',
     order: 8,
-    name: 'Ebook & Khóa học nổi bật',
-    description: 'Lấy từ menu Khóa học',
+    name: 'Danh sách Ebook & Khóa học',
+    description: 'Hiển thị danh sách có bộ lọc Ebook / Khóa học từ menu Ebook & Khóa học',
     enabled: true,
   },
   {

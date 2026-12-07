@@ -18,7 +18,7 @@ export class EmailService {
   async sendDeliveryEmail(orderId: string, isResend = false, adminId?: number, adminName?: string) {
     // 1. Kiểm tra trạng thái đơn hàng (BR-05: Chỉ Paid mới được gửi, hỗ trợ tìm theo cả id hoặc order_code)
     const orderRes = await this.db.query(
-      `SELECT o.*, c.resource_link 
+      `SELECT o.*, c.resource_link, COALESCE(o.product_type, c.product_type, 'COURSE') AS resolved_product_type
        FROM orders o
        LEFT JOIN courses c ON (o.course_id = c.id OR o.course_slug = c.slug)
        WHERE o.id = $1 OR o.order_code = $1`,
@@ -41,18 +41,21 @@ export class EmailService {
        LIMIT 1`,
     );
 
+    const isEbookOrder = String(order.resolved_product_type || 'COURSE').toUpperCase() === 'EBOOK';
+    const productTypeLabel = isEbookOrder ? 'Ebook' : 'Khóa học';
+
     let template = templateRes.rows[0];
     if (!template) {
-      // Fallback template mặc định chuẩn giao diện EngNest
+      // Fallback template mặc định chuẩn giao diện EngNest (khớp đúng ngữ cảnh Ebook / Khóa học)
       template = {
         id: null,
-        subject: `[EngNest] Kích hoạt thành công khóa học: {{course_name}} (Đơn hàng #{{order_code}})`,
+        subject: `[EngNest] Kích hoạt thành công ${productTypeLabel}: {{course_name}} (Đơn hàng #{{order_code}})`,
         body_html: `<div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px; background-color: #ffffff;">
           <div style="text-align: center; margin-bottom: 24px;">
             <div style="display: inline-block; background-color: #0B6E6E; color: #ffffff; font-weight: bold; font-size: 20px; padding: 10px 20px; border-radius: 8px;">
               EngNest
             </div>
-            <h2 style="color: #0B6E6E; margin-top: 16px; margin-bottom: 8px;">Kích hoạt khóa học & Giao tài liệu thành công!</h2>
+            <h2 style="color: #0B6E6E; margin-top: 16px; margin-bottom: 8px;">Kích hoạt ${productTypeLabel} & Giao tài liệu thành công!</h2>
             <p style="color: #64748b; font-size: 14px; margin: 0;">Cảm ơn bạn đã lựa chọn học cùng EngNest</p>
           </div>
 
@@ -60,7 +63,7 @@ export class EmailService {
           <p>Hệ thống đã xác nhận thanh toán thành công cho đơn hàng <strong>#{{order_code}}</strong> với số tiền <strong>{{amount_paid}}đ</strong>.</p>
 
           <div style="background-color: #F0FDF4; border-left: 4px solid #16A34A; padding: 16px; margin: 20px 0; border-radius: 6px;">
-            <p style="margin: 0 0 6px 0; font-size: 13px; color: #15803D; font-weight: 600; text-transform: uppercase;">Khóa học / Tài liệu của bạn:</p>
+            <p style="margin: 0 0 6px 0; font-size: 13px; color: #15803D; font-weight: 600; text-transform: uppercase;">${productTypeLabel} của bạn:</p>
             <p style="margin: 0; font-size: 18px; font-weight: bold; color: #166534;">{{course_name}}</p>
           </div>
 
@@ -97,12 +100,14 @@ export class EmailService {
     const amountPaid = formatVND(order.total_amount);
     const resourceLink = order.resource_link || 'https://pub-7882fb2772604ee8b8c80f6aa7e66d0a.r2.dev/documents/engnest-tieng-anh-giao-tiep-co-ban.pdf';
 
+    const defaultProductTitle = isEbookOrder ? 'Ebook EngNest' : 'Khóa học EngNest';
     const replacements: Record<string, string> = {
       '{{customer_name}}': order.customer_name || 'Học viên',
       '{ho_ten}': order.customer_name || 'Học viên',
-      '{{course_name}}': order.course_title || 'Khóa học EngNest',
-      '{{course_title}}': order.course_title || 'Khóa học EngNest',
-      '{ten_khoa_hoc}': order.course_title || 'Khóa học EngNest',
+      '{{product_type_label}}': productTypeLabel,
+      '{{course_name}}': order.course_title || defaultProductTitle,
+      '{{course_title}}': order.course_title || defaultProductTitle,
+      '{ten_khoa_hoc}': order.course_title || defaultProductTitle,
       '{{order_code}}': order.order_code,
       '{ma_don}': order.order_code,
       '{{amount_paid}}': amountPaid,

@@ -20,6 +20,9 @@ export const RESERVED_COURSE_SLUGS = new Set([
   'policy',
   'chinh-sach',
   'khoa-hoc',
+  'ebook',
+  'ebooks',
+  'ebook-khoa-hoc',
   'courses',
   'orders',
   'leads',
@@ -53,7 +56,49 @@ export class CoursesService implements OnModuleInit {
 
   async onModuleInit() {
     await this.ensureCategoriesVisibilityColumn();
+    await this.ensureCategoriesScopeColumn();
+    await this.ensureProductTypeColumn();
     await this.cleanupCourseData();
+  }
+
+  private normalizeCategoryScope(raw?: unknown): 'EBOOK' | 'COURSE' | 'BOTH' {
+    const normalized = String(raw || '').trim().toUpperCase();
+    if (normalized === 'EBOOK' || normalized === 'COURSE' || normalized === 'BOTH') {
+      return normalized;
+    }
+    return 'BOTH';
+  }
+
+  private async ensureCategoriesScopeColumn() {
+    try {
+      await this.db.query(
+        `ALTER TABLE categories ADD COLUMN IF NOT EXISTS product_scope VARCHAR(20) NOT NULL DEFAULT 'BOTH'`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Không thể tự động kiểm tra cột product_scope trên bảng categories: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  private normalizeProductType(raw?: unknown): 'EBOOK' | 'COURSE' {
+    return String(raw || '').trim().toUpperCase() === 'EBOOK' ? 'EBOOK' : 'COURSE';
+  }
+
+  private async ensureProductTypeColumn() {
+    try {
+      await this.db.query(
+        `ALTER TABLE courses ADD COLUMN IF NOT EXISTS product_type VARCHAR(20) NOT NULL DEFAULT 'COURSE'`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Không thể tự động kiểm tra cột product_type trên bảng courses: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   private async ensureCategoriesVisibilityColumn() {
@@ -262,11 +307,22 @@ export class CoursesService implements OnModuleInit {
       .slice(0, 50);
   }
 
-  // Lấy danh sách danh mục (Categories) kèm số lượng khóa học đang sử dụng
-  async getCategories(includeHidden: boolean = false) {
-    const whereClause = includeHidden
-      ? ''
-      : 'WHERE COALESCE(cat.is_hidden, false) = false';
+  // Lấy danh sách danh mục (Categories) kèm phạm vi Ebook/Khóa học và số lượng sản phẩm đang sử dụng
+  async getCategories(includeHidden: boolean = false, productType?: string) {
+    const conditions: string[] = [];
+    const params: any[] = [];
+
+    if (!includeHidden) {
+      conditions.push('COALESCE(cat.is_hidden, false) = false');
+    }
+
+    const normalizedType = String(productType || '').trim().toUpperCase();
+    if (normalizedType === 'EBOOK' || normalizedType === 'COURSE') {
+      params.push(normalizedType);
+      conditions.push(`UPPER(COALESCE(cat.product_scope, 'BOTH')) IN ($${params.length}, 'BOTH')`);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
     const res = await this.db.query(
       `SELECT cat.id,
@@ -275,13 +331,15 @@ export class CoursesService implements OnModuleInit {
               cat.description,
               COALESCE(cat.display_order, 0)::int AS display_order,
               COALESCE(cat.is_hidden, false) AS is_hidden,
+              COALESCE(cat.product_scope, 'BOTH') AS product_scope,
               cat.created_at,
               COUNT(c.id) FILTER (WHERE c.deleted_at IS NULL)::int AS course_count
        FROM categories cat
        LEFT JOIN courses c ON c.category_id = cat.id
        ${whereClause}
-       GROUP BY cat.id, cat.name, cat.slug, cat.description, cat.display_order, cat.is_hidden, cat.created_at
+       GROUP BY cat.id, cat.name, cat.slug, cat.description, cat.display_order, cat.is_hidden, cat.product_scope, cat.created_at
        ORDER BY COALESCE(cat.display_order, 0) ASC, cat.created_at ASC`,
+      params,
     );
 
     return res.rows.map((row) => ({
@@ -291,14 +349,22 @@ export class CoursesService implements OnModuleInit {
       description: row.description || '',
       display_order: Number(row.display_order ?? 0),
       is_hidden: Boolean(row.is_hidden),
+      product_scope: this.normalizeCategoryScope(row.product_scope),
       course_count: Number(row.course_count ?? 0),
       created_at: row.created_at,
     }));
   }
 
-  // Tạo danh mục khóa học mới (Admin)
+  // Tạo danh mục Ebook / Khóa học mới (Admin)
   async createCategory(
-    data: { name?: string; slug?: string; description?: string; display_order?: number },
+    data: {
+      name?: string;
+      slug?: string;
+      description?: string;
+      display_order?: number;
+      product_scope?: 'EBOOK' | 'COURSE' | 'BOTH';
+      productScope?: 'EBOOK' | 'COURSE' | 'BOTH';
+    },
     adminUser?: { id?: number | string; sub?: number | string; name?: string; email?: string },
   ) {
     const name = SecurityUtil.sanitizeText(data?.name || '').trim();
@@ -333,12 +399,13 @@ export class CoursesService implements OnModuleInit {
       data?.display_order !== undefined && Number.isFinite(Number(data.display_order))
         ? Math.max(0, Math.floor(Number(data.display_order)))
         : 0;
+    const productScope = this.normalizeCategoryScope(data?.product_scope ?? data?.productScope ?? 'BOTH');
 
     const inserted = await this.db.query(
-      `INSERT INTO categories (id, name, slug, description, display_order)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, name, slug, description, display_order, created_at`,
-      [slug, name, slug, description || null, orderNum],
+      `INSERT INTO categories (id, name, slug, description, display_order, product_scope)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, name, slug, description, display_order, product_scope, created_at`,
+      [slug, name, slug, description || null, orderNum, productScope],
     );
 
     const created = inserted.rows[0];
@@ -350,7 +417,12 @@ export class CoursesService implements OnModuleInit {
       action: 'CREATE_CATEGORY',
       targetEntity: 'categories',
       targetId: created.id,
-      details: { name: created.name, slug: created.slug, display_order: created.display_order },
+      details: {
+        name: created.name,
+        slug: created.slug,
+        display_order: created.display_order,
+        product_scope: productScope,
+      },
     });
 
     return {
@@ -360,6 +432,7 @@ export class CoursesService implements OnModuleInit {
       description: created.description || '',
       display_order: Number(created.display_order ?? 0),
       is_hidden: false,
+      product_scope: this.normalizeCategoryScope(created.product_scope),
       course_count: 0,
       created_at: created.created_at,
     };
@@ -424,14 +497,21 @@ export class CoursesService implements OnModuleInit {
     };
   }
 
-  // Cập nhật danh mục khóa học (Admin)
+  // Cập nhật danh mục Ebook / Khóa học (Admin)
   async updateCategory(
     id: string,
-    data: { name?: string; slug?: string; description?: string; display_order?: number },
+    data: {
+      name?: string;
+      slug?: string;
+      description?: string;
+      display_order?: number;
+      product_scope?: 'EBOOK' | 'COURSE' | 'BOTH';
+      productScope?: 'EBOOK' | 'COURSE' | 'BOTH';
+    },
     adminUser?: { id?: number | string; sub?: number | string; name?: string; email?: string },
   ) {
     const existingRes = await this.db.query(
-      `SELECT id, name, slug, description, display_order FROM categories WHERE id = $1 LIMIT 1`,
+      `SELECT id, name, slug, description, display_order, COALESCE(product_scope, 'BOTH') AS product_scope FROM categories WHERE id = $1 LIMIT 1`,
       [id],
     );
     if (existingRes.rows.length === 0) {
@@ -479,13 +559,17 @@ export class CoursesService implements OnModuleInit {
       data?.display_order !== undefined && Number.isFinite(Number(data.display_order))
         ? Math.max(0, Math.floor(Number(data.display_order)))
         : Number(current.display_order ?? 0);
+    const productScope =
+      data?.product_scope !== undefined || data?.productScope !== undefined
+        ? this.normalizeCategoryScope(data.product_scope ?? data.productScope)
+        : this.normalizeCategoryScope(current.product_scope);
 
     const updated = await this.db.query(
       `UPDATE categories
-       SET name = $1, slug = $2, description = $3, display_order = $4
-       WHERE id = $5
-       RETURNING id, name, slug, description, display_order, created_at`,
-      [name, nextSlug, description || null, displayOrder, id],
+       SET name = $1, slug = $2, description = $3, display_order = $4, product_scope = $5
+       WHERE id = $6
+       RETURNING id, name, slug, description, display_order, is_hidden, product_scope, created_at`,
+      [name, nextSlug, description || null, displayOrder, productScope, id],
     );
 
     // Đồng bộ tên danh mục hiển thị trên các khóa học thuộc danh mục này
@@ -505,7 +589,12 @@ export class CoursesService implements OnModuleInit {
       action: 'UPDATE_CATEGORY',
       targetEntity: 'categories',
       targetId: row.id,
-      details: { name: row.name, slug: row.slug, display_order: row.display_order },
+      details: {
+        name: row.name,
+        slug: row.slug,
+        display_order: row.display_order,
+        product_scope: productScope,
+      },
     });
 
     const countRes = await this.db.query(
@@ -519,6 +608,8 @@ export class CoursesService implements OnModuleInit {
       slug: row.slug,
       description: row.description || '',
       display_order: Number(row.display_order ?? 0),
+      is_hidden: Boolean(row.is_hidden),
+      product_scope: this.normalizeCategoryScope(row.product_scope),
       course_count: Number(countRes.rows[0]?.total ?? 0),
       created_at: row.created_at,
     };
@@ -564,29 +655,40 @@ export class CoursesService implements OnModuleInit {
     return { success: true, id };
   }
 
-  // Lấy chi tiết 1 khóa học theo id hoặc slug
+  // Lấy chi tiết 1 Ebook / Khóa học theo id hoặc slug
+  // BẢO MẬT: Public query tuyệt đối không JOIN bảng orders, không tính tổng doanh thu, không lấy resource_link / bank_info
   async getBySlug(slug: string, isAdmin: boolean = false) {
-    let query = `
-      SELECT c.id, c.slug, c.category_id, c.category_name, c.tag_badge, c.type_badge, c.title,
-              c.rating, c.reviews_count, c.students_count, c.last_updated,
-              c.price, c.original_price, c.discount_percent, c.image,
-              c.video_demo_title, c.video_demo_duration, c.video_demo_subtitle, c.video_url,
-              c.benefits, c.curriculum, c.bank_info, c.views_count, c.is_featured, c.status,
-              c.resource_link, c.seo_title, c.seo_description, c.og_image,
-              COUNT(o.id) FILTER (WHERE o.status = 'PAID')::int AS buyers_count,
-              COALESCE(SUM(o.total_amount) FILTER (WHERE o.status = 'PAID'), 0)::int AS real_revenue,
-              COUNT(o.id)::int AS created_count
-       FROM courses c
-       LEFT JOIN orders o ON (c.id = o.course_id OR c.slug = o.course_slug)
-       WHERE (c.slug = $1 OR c.id = $1) AND c.deleted_at IS NULL
-    `;
-
-    // BR-14: Public API chỉ trả về khóa học PUBLISHED
-    if (!isAdmin) {
-      query += ` AND UPPER(c.status) = 'PUBLISHED'`;
-    }
-
-    query += ` GROUP BY c.id`;
+    const query = isAdmin
+      ? `
+        SELECT c.id, c.slug, COALESCE(c.product_type, 'COURSE') AS product_type,
+               c.category_id, c.category_name, c.tag_badge, c.type_badge, c.title,
+               c.rating, c.reviews_count, c.students_count, c.last_updated,
+               c.price, c.original_price, c.discount_percent, c.image,
+               c.video_demo_title, c.video_demo_duration, c.video_demo_subtitle, c.video_url,
+               c.benefits, c.curriculum, c.bank_info, c.views_count, c.is_featured, c.status,
+               c.resource_link, c.seo_title, c.seo_description, c.og_image,
+               COUNT(o.id) FILTER (WHERE o.status = 'PAID')::int AS buyers_count,
+               COALESCE(SUM(o.total_amount) FILTER (WHERE o.status = 'PAID'), 0)::int AS real_revenue,
+               COUNT(o.id)::int AS created_count
+        FROM courses c
+        LEFT JOIN orders o ON (c.id = o.course_id OR c.slug = o.course_slug)
+        WHERE (c.slug = $1 OR c.id = $1) AND c.deleted_at IS NULL
+        GROUP BY c.id
+      `
+      : `
+        SELECT c.id, c.slug, COALESCE(c.product_type, 'COURSE') AS product_type,
+               c.category_id, c.category_name, c.tag_badge, c.type_badge, c.title,
+               c.rating, c.reviews_count, c.students_count, c.last_updated,
+               c.price, c.original_price, c.discount_percent, c.image,
+               c.video_demo_title, c.video_demo_duration, c.video_demo_subtitle, c.video_url,
+               c.benefits, c.curriculum, c.is_featured, c.status,
+               c.seo_title, c.seo_description, c.og_image
+        FROM courses c
+        WHERE (c.slug = $1 OR c.id = $1)
+          AND c.deleted_at IS NULL
+          AND UPPER(c.status) = 'PUBLISHED'
+        LIMIT 1
+      `;
 
     const res = await this.db.query(query, [slug]);
 
@@ -600,12 +702,13 @@ export class CoursesService implements OnModuleInit {
             ? rules.find(
                 (r: any) =>
                   r.from === `/khoa-hoc/${slug}` ||
+                  r.from === `/ebook/${slug}` ||
                   r.from === slug ||
-                  r.from?.replace(/^\/khoa-hoc\//, '') === slug,
+                  r.from?.replace(/^\/(khoa-hoc|ebook)\//, '') === slug,
               )
             : null;
           if (matched && matched.to) {
-            const targetSlug = matched.to.replace(/^\/khoa-hoc\//, '').replace(/^\//, '');
+            const targetSlug = matched.to.replace(/^\/(khoa-hoc|ebook)\//, '').replace(/^\//, '');
             if (targetSlug && targetSlug !== slug) {
               return this.getBySlug(targetSlug, isAdmin);
             }
@@ -621,35 +724,55 @@ export class CoursesService implements OnModuleInit {
     return this.mapToDto(row, isAdmin);
   }
 
-  // Lấy danh sách tất cả khóa học đang bán (Public API, hỗ trợ lọc theo categoryId)
-  async getAll(categoryId?: string, isAdmin: boolean = false) {
-    let query = `
-      SELECT c.id, c.slug, c.category_id, c.category_name, c.tag_badge, c.type_badge, c.title,
-             c.rating, c.reviews_count, c.students_count, c.last_updated,
-             c.price, c.original_price, c.discount_percent, c.image,
-             c.video_demo_title, c.video_demo_duration, c.video_demo_subtitle, c.video_url,
-             c.benefits, c.curriculum, c.bank_info, c.views_count, c.is_featured, c.status,
-             c.resource_link, c.seo_title, c.seo_description, c.og_image,
-             COUNT(o.id) FILTER (WHERE o.status = 'PAID')::int AS buyers_count,
-             COALESCE(SUM(o.total_amount) FILTER (WHERE o.status = 'PAID'), 0)::int AS real_revenue,
-             COUNT(o.id)::int AS created_count
-      FROM courses c
-      LEFT JOIN orders o ON (c.id = o.course_id OR c.slug = o.course_slug)
-      WHERE c.deleted_at IS NULL
-    `;
+  // Lấy danh sách tất cả Ebook & Khóa học (hỗ trợ lọc theo categoryId & productType)
+  // BẢO MẬT: Public API không JOIN bảng orders, không tính/trả tổng doanh thu hay sắp xếp theo doanh thu
+  async getAll(categoryId?: string, isAdmin: boolean = false, productType?: string) {
     const params: any[] = [];
-
-    // BR-14: Public API chỉ trả về khóa học PUBLISHED
-    if (!isAdmin) {
-      query += ` AND UPPER(c.status) = 'PUBLISHED'`;
-    }
+    let query = isAdmin
+      ? `
+        SELECT c.id, c.slug, COALESCE(c.product_type, 'COURSE') AS product_type,
+               c.category_id, c.category_name, c.tag_badge, c.type_badge, c.title,
+               c.rating, c.reviews_count, c.students_count, c.last_updated,
+               c.price, c.original_price, c.discount_percent, c.image,
+               c.video_demo_title, c.video_demo_duration, c.video_demo_subtitle, c.video_url,
+               c.benefits, c.curriculum, c.bank_info, c.views_count, c.is_featured, c.status,
+               c.resource_link, c.seo_title, c.seo_description, c.og_image,
+               COUNT(o.id) FILTER (WHERE o.status = 'PAID')::int AS buyers_count,
+               COALESCE(SUM(o.total_amount) FILTER (WHERE o.status = 'PAID'), 0)::int AS real_revenue,
+               COUNT(o.id)::int AS created_count
+        FROM courses c
+        LEFT JOIN orders o ON (c.id = o.course_id OR c.slug = o.course_slug)
+        WHERE c.deleted_at IS NULL
+      `
+      : `
+        SELECT c.id, c.slug, COALESCE(c.product_type, 'COURSE') AS product_type,
+               c.category_id, c.category_name, c.tag_badge, c.type_badge, c.title,
+               c.rating, c.reviews_count, c.students_count, c.last_updated,
+               c.price, c.original_price, c.discount_percent, c.image,
+               c.video_demo_title, c.video_demo_duration, c.video_demo_subtitle, c.video_url,
+               c.benefits, c.curriculum, c.is_featured, c.status,
+               c.seo_title, c.seo_description, c.og_image
+        FROM courses c
+        WHERE c.deleted_at IS NULL
+          AND UPPER(c.status) = 'PUBLISHED'
+      `;
 
     if (categoryId && categoryId !== 'all') {
       params.push(categoryId);
       query += ` AND (c.category_id = $${params.length} OR c.slug = $${params.length})`;
     }
 
-    query += ` GROUP BY c.id ORDER BY buyers_count DESC, real_revenue DESC, c.views_count DESC, c.id ASC`;
+    const normalizedType = String(productType || '').trim().toUpperCase();
+    if (normalizedType === 'EBOOK' || normalizedType === 'COURSE') {
+      params.push(normalizedType);
+      query += ` AND UPPER(COALESCE(c.product_type, 'COURSE')) = $${params.length}`;
+    }
+
+    if (isAdmin) {
+      query += ` GROUP BY c.id ORDER BY CASE WHEN UPPER(COALESCE(c.product_type, 'COURSE')) = 'EBOOK' THEN 0 ELSE 1 END ASC, c.created_at DESC, c.id ASC`;
+    } else {
+      query += ` ORDER BY CASE WHEN UPPER(COALESCE(c.product_type, 'COURSE')) = 'EBOOK' THEN 0 ELSE 1 END ASC, c.created_at DESC, c.id ASC`;
+    }
 
     const res = await this.db.query(query, params);
     return res.rows.map((row) => this.mapToDto(row, isAdmin));
@@ -691,7 +814,10 @@ export class CoursesService implements OnModuleInit {
       throw new BadRequestException(`Đường dẫn (slug) "${slug}" đã được sử dụng bởi khóa học khác.`);
     }
 
-    const title = SecurityUtil.sanitizeText(data.title || data.name || 'Khóa học mới');
+    const productType = this.normalizeProductType(data.productType ?? data.product_type ?? 'EBOOK');
+    const title = SecurityUtil.sanitizeText(
+      data.title || data.name || (productType === 'EBOOK' ? 'Ebook mới' : 'Khóa học mới'),
+    );
     const categoryId = SecurityUtil.sanitizeText(data.categoryId || data.category_id || 'communication');
     const categoryName = await this.resolveCategoryName(
       categoryId,
@@ -701,7 +827,8 @@ export class CoursesService implements OnModuleInit {
     const formatBadge = SecurityUtil.sanitizeText(data.tagBadge || data.tag_badge || '');
     const shortDescription = SecurityUtil.sanitizeText(data.description || formatBadge || title);
     const duration = SecurityUtil.sanitizeText(data.duration || data.videoDemoDuration || data.curriculum?.totalDuration || '');
-    const typeBadge = SecurityUtil.sanitizeText(data.typeBadge || data.type_badge || 'Trọn đời');
+    const defaultTypeBadge = productType === 'EBOOK' ? 'Ebook PDF trọn đời' : 'Trọn đời';
+    const typeBadge = SecurityUtil.sanitizeText(data.typeBadge || data.type_badge || defaultTypeBadge);
     const price = Math.max(0, Number(data.price) || 0);
     const originalPrice = Math.max(price, Number(data.originalPrice || data.original_price) || price);
     const discountPercent = originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
@@ -731,7 +858,10 @@ export class CoursesService implements OnModuleInit {
 
     const curriculum = {
       ...(typeof sanitizedCurriculum === 'object' && sanitizedCurriculum !== null ? sanitizedCurriculum : {}),
-      summary: formatBadge || sanitizedCurriculum?.summary || 'Tài liệu & Video trọn đời',
+      summary:
+        formatBadge ||
+        sanitizedCurriculum?.summary ||
+        (productType === 'EBOOK' ? 'Ebook PDF & Quà tặng trọn đời' : 'Tài liệu & Video trọn đời'),
       totalDuration: duration,
       description: shortDescription,
       faqs: cleanFaqs,
@@ -747,23 +877,23 @@ export class CoursesService implements OnModuleInit {
 
     const query = `
       INSERT INTO courses (
-        id, slug, category_id, category_name, tag_badge, type_badge, title,
+        id, slug, product_type, category_id, category_name, tag_badge, type_badge, title,
         rating, reviews_count, students_count, last_updated,
         price, original_price, discount_percent, image, video_demo_duration, video_url,
         benefits, curriculum, bank_info, resource_link, status,
         seo_title, seo_description, og_image, is_featured, views_count, buyers_count, created_at
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7,
+        $1, $2, $3, $4, $5, $6, $7, $8,
         5.0, '1.2k đánh giá', '100+ học viên đã học', 'Cập nhật 2026',
-        $8, $9, $10, $11, $12, $13,
-        $14, $15, $16, $17, $18,
-        $19, $20, $21, $22, 0, 0, NOW()
+        $9, $10, $11, $12, $13, $14,
+        $15, $16, $17, $18, $19,
+        $20, $21, $22, $23, 0, 0, NOW()
       )
       RETURNING *
     `;
 
     const res = await this.db.query(query, [
-      id, slug, categoryId, categoryName, shortDescription, typeBadge, title,
+      id, slug, productType, categoryId, categoryName, shortDescription, typeBadge, title,
       price, originalPrice, discountPercent, image, duration, videoUrl,
       JSON.stringify(benefits), JSON.stringify(curriculum), JSON.stringify(bankInfo), resourceLink, status,
       seoTitle, seoDescription, ogImage, isFeatured,
@@ -802,6 +932,9 @@ export class CoursesService implements OnModuleInit {
     const current = existing.rows[0];
     const targetId = current.id;
 
+    const productType = this.normalizeProductType(
+      data.productType ?? data.product_type ?? current.product_type ?? 'COURSE',
+    );
     const title = SecurityUtil.sanitizeText(data.title ?? data.name ?? current.title);
     const rawSlug = data.slug !== undefined ? SecurityUtil.sanitizeText(data.slug).toLowerCase().trim() : current.slug;
     const slug = rawSlug || current.slug;
@@ -977,30 +1110,31 @@ export class CoursesService implements OnModuleInit {
       UPDATE courses
       SET title = $1,
           slug = $2,
-          category_id = $3,
-          category_name = $4,
-          tag_badge = $5,
-          type_badge = $6,
-          price = $7,
-          original_price = $8,
-          discount_percent = $9,
-          image = $10,
-          video_demo_duration = $11,
-          video_url = $12,
-          resource_link = $13,
-          status = $14,
-          seo_title = $15,
-          seo_description = $16,
-          og_image = $17,
-          benefits = $18,
-          curriculum = $19,
-          is_featured = $20
-      WHERE id = $21
+          product_type = $3,
+          category_id = $4,
+          category_name = $5,
+          tag_badge = $6,
+          type_badge = $7,
+          price = $8,
+          original_price = $9,
+          discount_percent = $10,
+          image = $11,
+          video_demo_duration = $12,
+          video_url = $13,
+          resource_link = $14,
+          status = $15,
+          seo_title = $16,
+          seo_description = $17,
+          og_image = $18,
+          benefits = $19,
+          curriculum = $20,
+          is_featured = $21
+      WHERE id = $22
       RETURNING *
     `;
 
     const res = await this.db.query(query, [
-      title, slug, categoryId, categoryName, shortDescription, typeBadge,
+      title, slug, productType, categoryId, categoryName, shortDescription, typeBadge,
       price, originalPrice, discountPercent, image, duration, videoUrl,
       resourceLink, status, seoTitle, seoDescription, ogImage,
       JSON.stringify(benefits), JSON.stringify(curriculum), isFeatured, targetId,
@@ -1014,8 +1148,11 @@ export class CoursesService implements OnModuleInit {
         if (redRes.rows[0]?.value) {
           rules = JSON.parse(redRes.rows[0].value);
         }
-        const fromPath = `/khoa-hoc/${current.slug}`;
-        const toPath = `/khoa-hoc/${slug}`;
+        const prevRouteSegment =
+          String(current.product_type || 'COURSE').toUpperCase() === 'EBOOK' ? 'ebook' : 'khoa-hoc';
+        const nextRouteSegment = productType === 'EBOOK' ? 'ebook' : 'khoa-hoc';
+        const fromPath = `/${prevRouteSegment}/${current.slug}`;
+        const toPath = `/${nextRouteSegment}/${slug}`;
         const filtered = Array.isArray(rules) ? rules.filter((r) => r.from !== fromPath) : [];
         filtered.unshift({
           id: `red-${Date.now()}`,
@@ -1180,6 +1317,7 @@ export class CoursesService implements OnModuleInit {
   }
 
   private mapToDto(row: any, isAdmin: boolean = false) {
+    const productType = this.normalizeProductType(row.product_type);
     const isFeatured = Boolean(row.is_featured);
     const rawCurriculum = typeof row.curriculum === 'object' && row.curriculum !== null ? row.curriculum : {};
     const shortDescription = rawCurriculum.description || row.tag_badge || row.title;
@@ -1187,22 +1325,22 @@ export class CoursesService implements OnModuleInit {
     const isFormatString =
       rawSummary &&
       rawSummary !== shortDescription &&
-      (/[•·]/.test(rawSummary) || /\b(video|pdf|audio|phần|bài|ebook)\b/i.test(rawSummary)) &&
+      (/[•·]/.test(rawSummary) || /\b(video|pdf|audio|phần|bài|ebook|chương|trang|quà)\b/i.test(rawSummary)) &&
       rawSummary.length <= 75;
     const sectionsCount = Array.isArray(rawCurriculum.sections) ? rawCurriculum.sections.length : 0;
     const formatSummary = isFormatString
       ? rawSummary
+      : productType === 'EBOOK'
+      ? 'Ebook PDF & Quà tặng trọn đời'
       : sectionsCount > 0
       ? `${sectionsCount} phần học • Video HD & Ebook PDF`
       : 'Video bài giảng HD • Ebook PDF & Audio';
     const totalDuration = rawCurriculum.totalDuration || row.video_demo_duration || '';
     const courseFaqs = Array.isArray(rawCurriculum.faqs) ? rawCurriculum.faqs : [];
-    const actualBuyers = row.buyers_count !== undefined ? parseInt(row.buyers_count, 10) : 0;
+    const actualBuyers = isAdmin && row.buyers_count !== undefined ? parseInt(row.buyers_count, 10) : 0;
     const isSocialProofEnabled = row.is_social_proof_enabled !== false;
     const displayStudentsCount = !isSocialProofEnabled
       ? ''
-      : actualBuyers >= 10
-      ? `${actualBuyers}+ học viên đã đăng ký`
       : row.students_count && !String(row.students_count).includes('8.500+')
       ? row.students_count
       : '';
@@ -1214,6 +1352,7 @@ export class CoursesService implements OnModuleInit {
     const dto: any = {
       id: row.id,
       slug: row.slug,
+      productType,
       categoryId: row.category_id || 'communication',
       categoryName: row.category_name,
       tagBadge: formatSummary,

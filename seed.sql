@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS admins (
 CREATE TABLE IF NOT EXISTS courses (
     id VARCHAR(50) PRIMARY KEY,
     slug VARCHAR(100) UNIQUE NOT NULL,
+    product_type VARCHAR(20) NOT NULL DEFAULT 'COURSE', -- EBOOK, COURSE
     category_name VARCHAR(100) NOT NULL,
     tag_badge VARCHAR(255) NOT NULL,
     type_badge VARCHAR(50) NOT NULL DEFAULT 'Trọn đời',
@@ -93,6 +94,7 @@ CREATE TABLE IF NOT EXISTS orders (
     customer_email VARCHAR(255) NOT NULL,
     customer_phone VARCHAR(20),
     course_id VARCHAR(50) REFERENCES courses(id),
+    product_type VARCHAR(20) NOT NULL DEFAULT 'COURSE', -- Snapshot loại sản phẩm (EBOOK | COURSE)
     course_title VARCHAR(255) NOT NULL,  -- Snapshot tên khóa tại thời điểm mua
     course_slug VARCHAR(100) NOT NULL,   -- Snapshot slug
     original_price INT NOT NULL,         -- Snapshot giá gốc

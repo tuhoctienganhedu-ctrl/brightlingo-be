@@ -19,6 +19,8 @@ interface CategoryPayload {
   slug?: string;
   description?: string;
   display_order?: number;
+  product_scope?: 'EBOOK' | 'COURSE' | 'BOTH';
+  productScope?: 'EBOOK' | 'COURSE' | 'BOTH';
 }
 
 interface CategoryVisibilityPayload {
@@ -40,9 +42,12 @@ export class CategoriesController {
   constructor(private readonly coursesService: CoursesService) {}
 
   @Get()
-  async getCategories(@Query('includeHidden') includeHidden?: string) {
+  async getCategories(
+    @Query('includeHidden') includeHidden?: string,
+    @Query('productType') productType?: string,
+  ) {
     const showHidden = includeHidden === 'true' || includeHidden === '1';
-    return this.coursesService.getCategories(showHidden);
+    return this.coursesService.getCategories(showHidden, productType);
   }
 
   @UseGuards(AuthGuard)

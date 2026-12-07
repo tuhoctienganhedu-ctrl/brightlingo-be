@@ -41,9 +41,13 @@ export class CoursesController {
   }
 
   @Get()
-  async getAll(@Query('categoryId') categoryId: string | undefined, @Req() req: any) {
+  async getAll(
+    @Query('categoryId') categoryId: string | undefined,
+    @Query('productType') productType: string | undefined,
+    @Req() req: any,
+  ) {
     const isAdmin = this.checkIsAdmin(req);
-    return this.coursesService.getAll(categoryId, isAdmin);
+    return this.coursesService.getAll(categoryId, isAdmin, productType);
   }
 
   @Get(':slug')

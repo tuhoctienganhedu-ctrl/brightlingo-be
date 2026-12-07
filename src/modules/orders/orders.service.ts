@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, BadRequestException, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { DatabaseService } from '@/core/database';
 import { PaymentsService } from '@/modules/payments';
 import { SecurityUtil } from '@/common/security/security.util';
@@ -14,13 +15,28 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     private readonly paymentsService: PaymentsService,
   ) {}
 
-  onModuleInit() {
+  async onModuleInit() {
+    await this.ensureOrderProductTypeColumn();
     // Quét dọn các đơn hàng PENDING cũ quá 15 phút ngay khi khởi động
     this.expirePendingOrders();
     // Chạy định kỳ mỗi 60 giây để tự động chuyển đơn quá 15 phút sang EXPIRED
     this.expireInterval = setInterval(() => {
       this.expirePendingOrders();
     }, 60 * 1000);
+  }
+
+  private async ensureOrderProductTypeColumn() {
+    try {
+      await this.db.query(
+        `ALTER TABLE orders ADD COLUMN IF NOT EXISTS product_type VARCHAR(20) NOT NULL DEFAULT 'COURSE'`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Không thể tự động kiểm tra cột product_type trên bảng orders: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   onModuleDestroy() {
@@ -53,19 +69,48 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
 
   // Tạo đơn hàng mới ở trạng thái PENDING + Sinh link thanh toán VietQR qua PayOS
   async create(createOrderDto: CreateOrderDto) {
-    // 1. Lấy thông tin khóa học để snapshot giá bán thực tế từ DB
-    const courseQueryResult = await this.db.query(
-      `SELECT id, slug, title, price, original_price 
-       FROM courses 
-       WHERE (id = $1 OR slug = $2) AND status = 'PUBLISHED' AND deleted_at IS NULL`,
-      [createOrderDto.courseId || null, createOrderDto.courseSlug || null],
-    );
+    const cleanCourseId = createOrderDto.courseId?.trim() || null;
+    const cleanCourseSlug = createOrderDto.courseSlug?.trim() || null;
+
+    if (!cleanCourseId && !cleanCourseSlug) {
+      throw new BadRequestException('Thiếu thông tin sản phẩm (courseId hoặc courseSlug).');
+    }
+
+    // 1. Lấy thông tin sản phẩm (Ebook / Khóa học) để snapshot giá bán & loại thực tế từ DB
+    // BẢO MẬT & TOÀN VẸN: Nếu gửi cả courseId và courseSlug thì BẮT BUỘC khớp CÙNG 1 bản ghi PUBLISHED
+    const courseQueryResult = cleanCourseId && cleanCourseSlug
+      ? await this.db.query(
+          `SELECT id, slug, COALESCE(product_type, 'COURSE') AS product_type, title, price, original_price
+           FROM courses
+           WHERE id = $1 AND slug = $2 AND UPPER(status) = 'PUBLISHED' AND deleted_at IS NULL
+           LIMIT 1`,
+          [cleanCourseId, cleanCourseSlug],
+        )
+      : await this.db.query(
+          `SELECT id, slug, COALESCE(product_type, 'COURSE') AS product_type, title, price, original_price
+           FROM courses
+           WHERE (id = $1 OR slug = $2) AND UPPER(status) = 'PUBLISHED' AND deleted_at IS NULL
+           LIMIT 1`,
+          [cleanCourseId, cleanCourseSlug],
+        );
 
     if (courseQueryResult.rows.length === 0) {
-      throw new NotFoundException('Khóa học không tồn tại hoặc đã ngừng bán');
+      throw new NotFoundException('Sản phẩm không tồn tại, không khớp mã/slug hoặc đã ngừng bán.');
     }
 
     const targetCourse = courseQueryResult.rows[0];
+    const resolvedProductType: 'EBOOK' | 'COURSE' =
+      String(targetCourse.product_type || 'COURSE').toUpperCase() === 'EBOOK' ? 'EBOOK' : 'COURSE';
+
+    // Đối chiếu chặt loại sản phẩm để chống tuyệt đối mua nhầm Ebook thành Khóa học và ngược lại
+    if (createOrderDto.productType) {
+      const requestedType = String(createOrderDto.productType).trim().toUpperCase();
+      if (requestedType !== resolvedProductType) {
+        throw new BadRequestException(
+          'Loại sản phẩm thanh toán không khớp với dữ liệu hệ thống (Ebook / Khóa học). Vui lòng tải lại trang.',
+        );
+      }
+    }
     const originalPrice = targetCourse.original_price;
     let unitPrice = targetCourse.price;
     let discountAmount = 0;
@@ -120,7 +165,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     if (totalAmount < 10000) {
       throw new BadRequestException('Số tiền thanh toán đơn hàng sau giảm giá tối thiểu phải từ 10.000đ.');
     }
-    const orderId = 'ord_' + Date.now();
+    // Sinh orderId có thành phần ngẫu nhiên mật mã để chống đoán tuần tự
+    const orderId = `ord_${Date.now()}_${randomBytes(8).toString('hex')}`;
     // Sinh số mã đơn nguyên dương duy nhất tương thích 100% với PayOS
     const numericOrderCode = 100000 + (Math.floor(Date.now() / 1000) % 900000);
     const orderCodeStr = `EN-${numericOrderCode}`;
@@ -144,24 +190,24 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       ? SecurityUtil.sanitizeText(createOrderDto.utmMedium)
       : null;
 
-    // 3. Lưu đơn hàng vào Database (Snapshot giá & Attribution theo BR-07, BR-08, BR-09)
+    // 3. Lưu đơn hàng vào Database (Snapshot loại sản phẩm, giá & Attribution theo BR-07, BR-08, BR-09)
     await this.db.query(
       `INSERT INTO orders (
         id, order_code, customer_name, customer_email, customer_phone,
-        course_id, course_title, course_slug, original_price, unit_price,
+        course_id, product_type, course_title, course_slug, original_price, unit_price,
         discount_amount, total_amount, coupon_id, coupon_code, status,
         ref, utm_source, utm_medium, utm_campaign, utm_content, utm_term,
         landing_url, referrer_url
       ) VALUES (
         $1, $2, $3, $4, $5,
-        $6, $7, $8, $9, $10,
-        $11, $12, $13, $14, 'PENDING',
-        $15, $16, $17, $18, $19, $20,
-        $21, $22
+        $6, $7, $8, $9, $10, $11,
+        $12, $13, $14, $15, 'PENDING',
+        $16, $17, $18, $19, $20, $21,
+        $22, $23
       )`,
       [
         orderId, orderCodeStr, cleanCustomerName, cleanCustomerEmail, cleanCustomerPhone,
-        targetCourse.id, targetCourse.title, targetCourse.slug, originalPrice, unitPrice,
+        targetCourse.id, resolvedProductType, targetCourse.title, targetCourse.slug, originalPrice, unitPrice,
         discountAmount, totalAmount, couponId, couponCode,
         createOrderDto.ref ? SecurityUtil.sanitizeText(createOrderDto.ref) : null,
         cleanUtmSource,
@@ -187,11 +233,14 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       ],
     });
 
-    this.logger.log(`Created Pending Order #${orderCodeStr} (ID: ${orderId}) for ${createOrderDto.customerEmail}`);
+    this.logger.log(`Created Pending Order #${orderCodeStr} [${resolvedProductType}] (ID: ${orderId})`);
 
     return {
       orderId,
       orderCode: orderCodeStr,
+      productType: resolvedProductType,
+      productTitle: targetCourse.title,
+      courseSlug: targetCourse.slug,
       amount: totalAmount,
       bankName: paymentInfo.bankName,
       accountName: paymentInfo.accountName,
@@ -262,9 +311,13 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   // Polling kiểm tra trạng thái thanh toán từ Frontend (Tự động hết hạn sau 15 phút)
   async getStatus(orderIdOrCode: string, verifyEmail?: string) {
     const orderQueryResult = await this.db.query(
-      `SELECT id, order_code, course_id, course_slug, status, total_amount, paid_at, customer_email, customer_name, created_at 
-       FROM orders 
-       WHERE id = $1 OR order_code = $1 OR order_code = $2 OR order_code = $3`,
+      `SELECT o.id, o.order_code, o.course_id, o.course_slug, o.course_title,
+              COALESCE(o.product_type, c.product_type, 'COURSE') AS resolved_product_type,
+              o.status, o.total_amount, o.paid_at, o.customer_email, o.created_at
+       FROM orders o
+       LEFT JOIN courses c ON (o.course_id = c.id OR o.course_slug = c.slug)
+       WHERE o.id = $1 OR o.order_code = $1 OR o.order_code = $2 OR o.order_code = $3
+       LIMIT 1`,
       [orderIdOrCode, orderIdOrCode.replace(/^(BL|EN)-/, ''), `EN-${orderIdOrCode.replace(/^(BL|EN)-/, '')}`],
     );
 
@@ -319,9 +372,16 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    const resolvedProductType: 'EBOOK' | 'COURSE' =
+      String(orderRecord.resolved_product_type || 'COURSE').toUpperCase() === 'EBOOK'
+        ? 'EBOOK'
+        : 'COURSE';
+
     return {
       orderId: orderRecord.id,
       orderCode: orderRecord.order_code,
+      productType: resolvedProductType,
+      productTitle: orderRecord.course_title || '',
       status: orderRecord.status,
       amount: orderRecord.total_amount,
       paidAt: orderRecord.paid_at,
@@ -343,7 +403,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   async findAll(params?: { status?: string; search?: string }) {
     let query = `
       SELECT o.id, o.order_code, o.customer_name, o.customer_email, o.customer_phone,
-             o.course_id, o.course_title, o.course_slug, o.original_price, o.unit_price,
+             o.course_id, COALESCE(o.product_type, 'COURSE') AS product_type,
+             o.course_title, o.course_slug, o.original_price, o.unit_price,
              o.discount_amount, o.total_amount as final_amount, o.status, o.ref,
              o.utm_source, o.utm_campaign, o.created_at, o.updated_at, o.paid_at,
              COALESCE(el.resend_count, 0)::int as resend_count

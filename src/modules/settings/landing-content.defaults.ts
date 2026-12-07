@@ -77,7 +77,11 @@ export interface LandingFaqItem {
   answer: string;
 }
 
+export type CatalogProductFilter = 'ALL' | 'EBOOK' | 'COURSE';
+
 export interface LandingContentConfig {
+  checkoutCourseSlug: string;
+  catalogDefaultFilter: CatalogProductFilter;
   hero: {
     secondaryCtaText: string;
     secondaryCtaHref: string;
@@ -222,6 +226,8 @@ export const DEFAULT_FAQ_LIST: LandingFaqItem[] = [
 ];
 
 export const DEFAULT_LANDING_CONTENT: LandingContentConfig = {
+  checkoutCourseSlug: '',
+  catalogDefaultFilter: 'EBOOK',
   hero: {
     secondaryCtaText: 'Xem bên trong cuốn sách →',
     secondaryCtaHref: '/#noi-dung',
@@ -734,7 +740,15 @@ export const DEFAULT_LANDING_CONTENT: LandingContentConfig = {
 };
 
 type PartialLandingContent = {
-  [K in keyof LandingContentConfig]?: Partial<LandingContentConfig[K]>;
+  checkoutCourseSlug?: string;
+  catalogDefaultFilter?: CatalogProductFilter;
+  hero?: Partial<LandingContentConfig['hero']>;
+  painAndCauses?: Partial<LandingContentConfig['painAndCauses']>;
+  connectedSpeech?: Partial<LandingContentConfig['connectedSpeech']>;
+  authorAndFeedback?: Partial<LandingContentConfig['authorAndFeedback']>;
+  roadmapAndAudience?: Partial<LandingContentConfig['roadmapAndAudience']>;
+  bookContentAndGifts?: Partial<LandingContentConfig['bookContentAndGifts']>;
+  communityAndFinalCta?: Partial<LandingContentConfig['communityAndFinalCta']>;
 };
 
 /**
@@ -748,7 +762,18 @@ export function mergeLandingContent(
     return structuredClone(DEFAULT_LANDING_CONTENT);
   }
 
+  const rawFilter = String(saved.catalogDefaultFilter || '').toUpperCase();
+  const catalogDefaultFilter: CatalogProductFilter =
+    rawFilter === 'ALL' || rawFilter === 'EBOOK' || rawFilter === 'COURSE'
+      ? rawFilter
+      : DEFAULT_LANDING_CONTENT.catalogDefaultFilter;
+
   return {
+    checkoutCourseSlug:
+      typeof saved.checkoutCourseSlug === 'string'
+        ? saved.checkoutCourseSlug.trim()
+        : DEFAULT_LANDING_CONTENT.checkoutCourseSlug,
+    catalogDefaultFilter,
     hero: {
       ...DEFAULT_LANDING_CONTENT.hero,
       ...(saved.hero ?? {}),

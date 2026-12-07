@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsEmail, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString } from 'class-validator';
 
 export class CreateOrderDto {
   @IsString()
@@ -8,6 +8,13 @@ export class CreateOrderDto {
   @IsString()
   @IsOptional()
   courseSlug?: string;
+
+  @IsString()
+  @IsOptional()
+  @IsIn(['EBOOK', 'COURSE', 'ebook', 'course'], {
+    message: 'Loại sản phẩm không hợp lệ (chỉ chấp nhận EBOOK hoặc COURSE)',
+  })
+  productType?: 'EBOOK' | 'COURSE';
 
   @IsString({ message: 'Họ tên khách hàng phải là chuỗi ký tự' })
   @IsNotEmpty({ message: 'Vui lòng cung cấp họ và tên khách hàng' })
