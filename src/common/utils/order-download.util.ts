@@ -141,6 +141,46 @@ export function resolveDownloadTarget(rawLink: string): DownloadTarget {
 }
 
 /**
+ * Trích xuất Folder ID từ URL thư mục Google Drive.
+ */
+export function extractGoogleDriveFolderId(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'drive.google.com' && !host.endsWith('.drive.google.com')) {
+      return null;
+    }
+    const folderMatch = parsed.pathname.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+    if (folderMatch?.[1]) return folderMatch[1];
+    if (parsed.pathname.includes('/folderview')) {
+      return parsed.searchParams.get('id');
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Trích xuất File ID từ URL file đơn trên Google Drive.
+ */
+export function extractGoogleDriveFileId(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'drive.google.com' && !host.endsWith('.drive.google.com')) {
+      return null;
+    }
+    if (parsed.pathname.includes('/folders/') || parsed.pathname.includes('/folderview')) {
+      return null;
+    }
+    return parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]+)/)?.[1] || parsed.searchParams.get('id');
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Xác định đuôi mở rộng tệp tài liệu từ Content-Disposition, URL và Content-Type.
  */
 export function resolveDocumentExtension(
