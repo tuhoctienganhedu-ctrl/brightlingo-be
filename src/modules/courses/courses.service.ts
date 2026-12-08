@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { DatabaseService } from '@/core/database';
+import { StorageService } from '@/core/storage';
 import { SecurityUtil } from '@/common/security/security.util';
 import { AuditService } from '@/modules/audit/audit.service';
 
@@ -52,6 +53,7 @@ export class CoursesService implements OnModuleInit {
   constructor(
     private readonly db: DatabaseService,
     private readonly auditService: AuditService,
+    private readonly storageService: StorageService,
   ) {}
 
   async onModuleInit() {
@@ -764,7 +766,14 @@ export class CoursesService implements OnModuleInit {
     const rawImage = data.image || data.thumbnail || '';
     const image = rawImage && !rawImage.startsWith('/') ? SecurityUtil.sanitizeUrl(rawImage, 'Ảnh khóa học') : rawImage;
     const videoUrl = SecurityUtil.sanitizeUrl(data.videoUrl || data.video_url || '', 'Video bài giảng');
-    const resourceLink = SecurityUtil.sanitizeUrl(data.resourceLink || data.resource_link || '', 'Link tài liệu');
+    const rawResourceLink = SecurityUtil.sanitizeUrl(data.resourceLink || data.resource_link || '', 'Link tài liệu');
+    let resourceLink = rawResourceLink;
+    if (resourceLink && this.storageService.isR2Configured()) {
+      const mirrored = await this.storageService.mirrorDocumentUrlToR2(resourceLink);
+      if (mirrored.mirrored) {
+        resourceLink = mirrored.url;
+      }
+    }
     const rawOgImage = data.ogImage || data.og_image || image;
     const ogImage = rawOgImage && !rawOgImage.startsWith('/') ? SecurityUtil.sanitizeUrl(rawOgImage, 'Ảnh chia sẻ mạng xã hội') : rawOgImage;
 
@@ -909,7 +918,13 @@ export class CoursesService implements OnModuleInit {
     const rawVideo = data.videoUrl ?? data.video_url ?? current.video_url;
     const videoUrl = SecurityUtil.sanitizeUrl(rawVideo, 'Video bài giảng');
     const rawResource = data.resourceLink ?? data.resource_link ?? current.resource_link;
-    const resourceLink = SecurityUtil.sanitizeUrl(rawResource, 'Link tài liệu');
+    let resourceLink = SecurityUtil.sanitizeUrl(rawResource, 'Link tài liệu');
+    if (resourceLink && this.storageService.isR2Configured()) {
+      const mirrored = await this.storageService.mirrorDocumentUrlToR2(resourceLink);
+      if (mirrored.mirrored) {
+        resourceLink = mirrored.url;
+      }
+    }
     const status = data.status ? String(data.status).toUpperCase() : current.status;
     const seoTitle = SecurityUtil.sanitizeText(data.seoTitle ?? data.seo_title ?? current.seo_title);
     const seoDescription = SecurityUtil.sanitizeText(data.seoDescription ?? data.seo_description ?? current.seo_description);

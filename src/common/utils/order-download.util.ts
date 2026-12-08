@@ -1,12 +1,33 @@
+export const ALLOWED_DOCUMENT_EXTS = new Set([
+  '.pdf',
+  '.zip',
+  '.rar',
+  '.epub',
+  '.doc',
+  '.docx',
+  '.xls',
+  '.xlsx',
+  '.ppt',
+  '.pptx',
+  '.mp3',
+  '.m4a',
+  '.mp4',
+]);
+
 const CONTENT_TYPE_EXT_MAP: Record<string, string> = {
   'application/pdf': '.pdf',
   'application/zip': '.zip',
   'application/x-zip-compressed': '.zip',
   'application/x-rar-compressed': '.rar',
   'application/epub+zip': '.epub',
+  'application/msword': '.doc',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.ms-excel': '.xls',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+  'application/vnd.ms-powerpoint': '.ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
   'audio/mpeg': '.mp3',
+  'audio/mp4': '.m4a',
   'video/mp4': '.mp4',
 };
 
@@ -120,6 +141,31 @@ export function resolveDownloadTarget(rawLink: string): DownloadTarget {
 }
 
 /**
+ * Xác định đuôi mở rộng tệp tài liệu từ Content-Disposition, URL và Content-Type.
+ */
+export function resolveDocumentExtension(
+  urlStr?: string,
+  contentType?: string | null,
+  upstreamDisposition?: string | null,
+): string | null {
+  if (upstreamDisposition) {
+    const match = upstreamDisposition.match(/filename\*?=(?:UTF-8'')?"?[^";\r\n]+(\.[a-zA-Z0-9]{1,8})"?/i);
+    if (match) return match[1].toLowerCase();
+  }
+
+  try {
+    const p = urlStr?.startsWith('/') ? urlStr : new URL(urlStr || '').pathname;
+    const m = p.match(/(\.[a-zA-Z0-9]{1,8})$/);
+    if (m) return m[1].toLowerCase();
+  } catch {
+    // Ignore invalid URL
+  }
+
+  const mime = (contentType || '').split(';')[0].trim().toLowerCase();
+  return CONTENT_TYPE_EXT_MAP[mime] || null;
+}
+
+/**
  * Tạo tên file an toàn cho header Content-Disposition.
  */
 export function buildAttachmentFilename(
@@ -128,24 +174,7 @@ export function buildAttachmentFilename(
   contentType?: string | null,
   upstreamDisposition?: string | null,
 ): string {
-  const dispositionExt = (() => {
-    if (!upstreamDisposition) return null;
-    const match = upstreamDisposition.match(/filename\*?=(?:UTF-8'')?"?[^";\r\n]+(\.[a-zA-Z0-9]{1,8})"?/i);
-    return match ? match[1].toLowerCase() : null;
-  })();
-
-  const cleanUrlExt = (() => {
-    try {
-      const p = urlStr?.startsWith('/') ? urlStr : new URL(urlStr || '').pathname;
-      const m = p.match(/(\.[a-zA-Z0-9]{1,8})$/);
-      return m ? m[1].toLowerCase() : null;
-    } catch {
-      return null;
-    }
-  })();
-
-  const mime = (contentType || '').split(';')[0].trim().toLowerCase();
-  const ext = dispositionExt || cleanUrlExt || CONTENT_TYPE_EXT_MAP[mime] || '.pdf';
+  const ext = resolveDocumentExtension(urlStr, contentType, upstreamDisposition) || '.pdf';
   const rawBase = courseSlug?.trim() || 'engnest-tai-lieu';
   const safeBase =
     rawBase

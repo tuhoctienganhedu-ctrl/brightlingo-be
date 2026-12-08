@@ -626,11 +626,18 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         if (!isSafeRemoteHttpUrl(currentUrl)) {
           return res.redirect(302, fallbackUrl);
         }
-        const candidate = await fetch(currentUrl, {
-          method: 'GET',
-          redirect: 'manual',
-          signal: AbortSignal.timeout(30000),
-        });
+        const controller = new AbortController();
+        const connectTimer = setTimeout(() => controller.abort(), 30000);
+        let candidate: globalThis.Response;
+        try {
+          candidate = await fetch(currentUrl, {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(connectTimer);
+        }
         if (candidate.status >= 300 && candidate.status < 400) {
           const location = candidate.headers.get('location');
           await candidate.body?.cancel();
