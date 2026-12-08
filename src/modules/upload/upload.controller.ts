@@ -15,12 +15,51 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'fs';
 import { randomBytes } from 'crypto';
 import type { Request } from 'express';
 import { SecurityUtil } from '@/common/security/security.util';
-import { checkResourceLinkAccess } from '@/common/utils';
+import {
+  checkResourceLinkAccess,
+  isGoogleDriveUploadConfigured,
+  uploadFileStreamToGoogleDrive,
+} from '@/common/utils';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { StorageService } from '@/core/storage';
 
 const ALLOWED_VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov']);
 const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.svg', '.gif']);
+const ALLOWED_DOCUMENT_EXTS = new Set([
+  '.pdf',
+  '.zip',
+  '.rar',
+  '.7z',
+  '.epub',
+  '.doc',
+  '.docx',
+  '.xls',
+  '.xlsx',
+  '.ppt',
+  '.pptx',
+  '.mp3',
+  '.m4a',
+  '.wav',
+  '.mp4',
+  '.webm',
+  '.txt',
+]);
+
+const documentStorage = diskStorage({
+  destination: (req, file, cb) => {
+    const uploadPath = join(process.cwd(), 'uploads', 'documents');
+    if (!existsSync(uploadPath)) {
+      mkdirSync(uploadPath, { recursive: true });
+    }
+    cb(null, uploadPath);
+  },
+  filename: (req, file, cb) => {
+    const randomHex = randomBytes(16).toString('hex');
+    const ext = extname(file.originalname).toLowerCase();
+    const safeExt = ALLOWED_DOCUMENT_EXTS.has(ext) ? ext : '.pdf';
+    cb(null, `doc-${Date.now()}-${randomHex}${safeExt}`);
+  },
+});
 
 const videoStorage = diskStorage({
   destination: (req, file, cb) => {
@@ -200,6 +239,83 @@ export class UploadController {
       originalName: SecurityUtil.sanitizeText(file.originalname),
       size: file.size,
     };
+  }
+
+  // Upload tài liệu trả phí (PDF / ZIP / Audio / DOCX...) trực tiếp lên Google Drive (KHÔNG lưu lên Cloudflare R2)
+  @Post('document')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: documentStorage,
+      limits: { fileSize: 200 * 1024 * 1024 }, // 200MB max
+      fileFilter: (req, file, cb) => {
+        const ext = extname(file.originalname).toLowerCase();
+        if (ALLOWED_DOCUMENT_EXTS.has(ext)) {
+          cb(null, true);
+        } else {
+          cb(
+            new BadRequestException(
+              'Định dạng tài liệu chưa được hỗ trợ. Chấp nhận: PDF, ZIP, RAR, EPUB, DOC/DOCX, XLS/XLSX, PPT/PPTX, MP3, MP4.',
+            ),
+            false,
+          );
+        }
+      },
+    }),
+  )
+  async uploadDocument(@UploadedFile() file: any) {
+    if (!file) {
+      throw new BadRequestException('Không tìm thấy tệp tài liệu được tải lên.');
+    }
+
+    const cleanupTempFile = () => {
+      try {
+        if (file?.path && existsSync(file.path)) {
+          unlinkSync(file.path);
+        }
+      } catch {}
+    };
+
+    if (!isGoogleDriveUploadConfigured()) {
+      cleanupTempFile();
+      throw new BadRequestException(
+        'Máy chủ chưa cấu hình Google Drive Upload (GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET, GOOGLE_DRIVE_REFRESH_TOKEN). Vui lòng thêm cấu hình trên Render hoặc dán trực tiếp link Google Drive.',
+      );
+    }
+
+    // Multer nhận tên file UTF-8 dưới dạng latin1 → khôi phục tên tiếng Việt chuẩn
+    let decodedOriginalName = file.originalname || file.filename;
+    try {
+      const utf8Candidate = Buffer.from(decodedOriginalName, 'latin1').toString('utf8');
+      if (utf8Candidate && !utf8Candidate.includes('\ufffd')) {
+        decodedOriginalName = utf8Candidate;
+      }
+    } catch {}
+    const safeDisplayName = SecurityUtil.sanitizeText(decodedOriginalName) || file.filename;
+
+    try {
+      const uploaded = await uploadFileStreamToGoogleDrive({
+        filePath: file.path,
+        fileName: safeDisplayName,
+        mimeType: file.mimetype || 'application/octet-stream',
+        fileSize: file.size,
+      });
+
+      return {
+        success: true,
+        url: uploaded.url,
+        fileId: uploaded.fileId,
+        filename: uploaded.name,
+        originalName: safeDisplayName,
+        size: file.size,
+        storage: 'google-drive',
+      };
+    } catch (err: any) {
+      throw new BadRequestException(
+        err?.message || 'Không thể tải tài liệu lên Google Drive. Vui lòng thử lại.',
+      );
+    } finally {
+      cleanupTempFile();
+    }
   }
 
   // Kiểm tra quyền xem/tải của link tài liệu (Google Drive / PDF ngoài) - chỉ kiểm tra, KHÔNG đẩy tài liệu lên R2
