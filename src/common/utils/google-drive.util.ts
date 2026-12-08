@@ -1,5 +1,3 @@
-import { createReadStream, statSync } from 'fs';
-import { Readable } from 'stream';
 import {
   extractGoogleDriveFileId,
   extractGoogleDriveFolderId,
@@ -14,41 +12,12 @@ export interface DriveApiFileEntry {
   size?: string;
 }
 
-export interface DriveAuth {
-  accessToken?: string;
-  apiKey?: string;
-}
-
 export interface ResourceLinkCheckResult {
   accessible: boolean;
   severity: 'ok' | 'warning' | 'error';
   isFolder?: boolean;
   isRestricted?: boolean;
   warning?: string;
-}
-
-export interface DriveFileMetaResult {
-  ok: boolean;
-  meta?: DriveApiFileEntry;
-  status?: number;
-  isRestricted?: boolean;
-}
-
-export interface DriveFolderListingResult {
-  ok: boolean;
-  rootName?: string;
-  files?: Array<{ entry: DriveApiFileEntry; zipPath: string }>;
-  estimatedBytes?: number;
-  isRestricted?: boolean;
-  tooLarge?: boolean;
-  empty?: boolean;
-  reason?: string;
-}
-
-export interface DriveUploadResult {
-  fileId: string;
-  name: string;
-  url: string;
 }
 
 export const MAX_DRIVE_FOLDER_ZIP_BYTES = 150 * 1024 * 1024; // 150MB an toàn cho stream zip trên Render
@@ -66,96 +35,8 @@ export const GOOGLE_EXPORT_MAP: Record<string, { mimeType: string; ext: string }
   },
 };
 
-let cachedOAuthToken: { token: string; expiresAt: number } | null = null;
-
 export function getGoogleDriveApiKey(): string {
   return (process.env.GOOGLE_DRIVE_API_KEY || '').trim();
-}
-
-export function isGoogleDriveUploadConfigured(): boolean {
-  return Boolean(
-    (process.env.GOOGLE_DRIVE_CLIENT_ID || '').trim() &&
-      (process.env.GOOGLE_DRIVE_CLIENT_SECRET || '').trim() &&
-      (process.env.GOOGLE_DRIVE_REFRESH_TOKEN || '').trim(),
-  );
-}
-
-export async function getGoogleDriveOAuthAccessToken(): Promise<string | null> {
-  if (!isGoogleDriveUploadConfigured()) return null;
-
-  if (cachedOAuthToken && Date.now() < cachedOAuthToken.expiresAt - 60_000) {
-    return cachedOAuthToken.token;
-  }
-
-  const clientId = (process.env.GOOGLE_DRIVE_CLIENT_ID || '').trim();
-  const clientSecret = (process.env.GOOGLE_DRIVE_CLIENT_SECRET || '').trim();
-  const refreshToken = (process.env.GOOGLE_DRIVE_REFRESH_TOKEN || '').trim();
-
-  const body = new URLSearchParams({
-    client_id: clientId,
-    client_secret: clientSecret,
-    refresh_token: refreshToken,
-    grant_type: 'refresh_token',
-  });
-
-  const res = await fetchWithConnectTimeout(
-    'https://oauth2.googleapis.com/token',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
-    },
-    15000,
-  );
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Không thể làm mới Google Drive OAuth token (HTTP ${res.status}): ${errText.slice(0, 200)}`);
-  }
-
-  const data = (await res.json()) as { access_token?: string; expires_in?: number };
-  if (!data.access_token) {
-    throw new Error('Google OAuth không trả về access_token.');
-  }
-
-  cachedOAuthToken = {
-    token: data.access_token,
-    expiresAt: Date.now() + Math.max(300, Number(data.expires_in || 3600)) * 1000,
-  };
-  return cachedOAuthToken.token;
-}
-
-export async function getGoogleDriveAuth(): Promise<DriveAuth | null> {
-  if (isGoogleDriveUploadConfigured()) {
-    try {
-      const accessToken = await getGoogleDriveOAuthAccessToken();
-      if (accessToken) {
-        return { accessToken, apiKey: getGoogleDriveApiKey() || undefined };
-      }
-    } catch {
-      // Fallback sang GOOGLE_DRIVE_API_KEY nếu OAuth tạm lỗi
-    }
-  }
-  const apiKey = getGoogleDriveApiKey();
-  return apiKey ? { apiKey } : null;
-}
-
-function normalizeDriveAuth(auth: DriveAuth | string): DriveAuth {
-  return typeof auth === 'string' ? { apiKey: auth } : auth;
-}
-
-function buildDriveRequestHeaders(auth: DriveAuth, extra?: Record<string, string>): Record<string, string> {
-  const headers: Record<string, string> = { ...(extra || {}) };
-  if (auth.accessToken) {
-    headers.Authorization = `Bearer ${auth.accessToken}`;
-  }
-  return headers;
-}
-
-function appendDriveAuthQuery(url: string, auth: DriveAuth): string {
-  if (auth.accessToken || !auth.apiKey) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}key=${encodeURIComponent(auth.apiKey)}`;
 }
 
 export function sanitizeZipSegment(name: string): string {
@@ -183,39 +64,35 @@ export async function fetchWithConnectTimeout(
 export function buildGoogleDriveApiDownloadUrl(
   fileId: string,
   mimeType: string,
-  authInput: DriveAuth | string,
-): { url: string; headers: Record<string, string>; exportExt?: string; exportMime?: string } {
-  const auth = normalizeDriveAuth(authInput);
-  const headers = buildDriveRequestHeaders(auth);
+  driveApiKey: string,
+): { url: string; exportExt?: string; exportMime?: string } {
   const exportCfg = GOOGLE_EXPORT_MAP[mimeType];
   if (exportCfg) {
-    const base = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportCfg.mimeType)}`;
     return {
-      url: appendDriveAuthQuery(base, auth),
-      headers,
+      url: `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportCfg.mimeType)}&key=${encodeURIComponent(driveApiKey)}`,
       exportExt: exportCfg.ext,
       exportMime: exportCfg.mimeType,
     };
   }
-  const base = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`;
   return {
-    url: appendDriveAuthQuery(base, auth),
-    headers,
+    url: `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(driveApiKey)}`,
   };
+}
+
+export interface DriveFileMetaResult {
+  ok: boolean;
+  meta?: DriveApiFileEntry;
+  status?: number;
+  isRestricted?: boolean;
 }
 
 export async function fetchGoogleDriveFileMeta(
   fileId: string,
-  authInput: DriveAuth | string,
+  driveApiKey: string,
 ): Promise<DriveFileMetaResult> {
-  const auth = normalizeDriveAuth(authInput);
-  const url = appendDriveAuthQuery(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size&supportsAllDrives=true`,
-    auth,
-  );
   const res = await fetchWithConnectTimeout(
-    url,
-    { method: 'GET', headers: buildDriveRequestHeaders(auth) },
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size&supportsAllDrives=true&key=${encodeURIComponent(driveApiKey)}`,
+    { method: 'GET' },
     15000,
   );
   if (!res.ok) {
@@ -232,9 +109,8 @@ export async function fetchGoogleDriveFileMeta(
 
 async function listDriveFolderChildren(
   folderId: string,
-  authInput: DriveAuth | string,
+  driveApiKey: string,
 ): Promise<DriveApiFileEntry[]> {
-  const auth = normalizeDriveAuth(authInput);
   const entries: DriveApiFileEntry[] = [];
   let pageToken: string | undefined;
 
@@ -245,13 +121,13 @@ async function listDriveFolderChildren(
       pageSize: '1000',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
+      key: driveApiKey,
     });
-    if (!auth.accessToken && auth.apiKey) params.set('key', auth.apiKey);
     if (pageToken) params.set('pageToken', pageToken);
 
     const res = await fetchWithConnectTimeout(
       `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
-      { method: 'GET', headers: buildDriveRequestHeaders(auth) },
+      { method: 'GET' },
       20000,
     );
     if (!res.ok) {
@@ -273,14 +149,24 @@ async function listDriveFolderChildren(
   return entries;
 }
 
+export interface DriveFolderListingResult {
+  ok: boolean;
+  rootName?: string;
+  files?: Array<{ entry: DriveApiFileEntry; zipPath: string }>;
+  estimatedBytes?: number;
+  isRestricted?: boolean;
+  tooLarge?: boolean;
+  empty?: boolean;
+  reason?: string;
+}
+
 export async function listGoogleDriveFolderFiles(
   rootFolderId: string,
-  authInput: DriveAuth | string,
+  driveApiKey: string,
 ): Promise<DriveFolderListingResult> {
-  const auth = normalizeDriveAuth(authInput);
   try {
-    const rootMetaResult = await fetchGoogleDriveFileMeta(rootFolderId, auth);
-    if (!rootMetaResult.ok || !rootMetaResult.meta) {
+    const rootMetaResult = await fetchGoogleDriveFileMeta(rootFolderId, driveApiKey);
+    if (!rootMetaResult.ok) {
       return {
         ok: false,
         isRestricted: rootMetaResult.isRestricted,
@@ -300,7 +186,7 @@ export async function listGoogleDriveFolderFiles(
 
     while (queue.length > 0) {
       const current = queue.shift()!;
-      const children = await listDriveFolderChildren(current.folderId, auth);
+      const children = await listDriveFolderChildren(current.folderId, driveApiKey);
 
       for (const item of children) {
         if (item.mimeType === DRIVE_SHORTCUT_MIME) continue;
@@ -379,111 +265,6 @@ export async function listGoogleDriveFolderFiles(
   }
 }
 
-/**
- * Upload thẳng tệp từ ổ đĩa tạm lên Google Drive bằng OAuth2 Resumable Upload (stream từ đĩa, không ăn RAM, không lưu R2).
- * Tự bật quyền anyone-reader để khách vừa tải thẳng qua API vừa mở xem trực tiếp trên Google Drive khi cần.
- */
-export async function uploadFileStreamToGoogleDrive(params: {
-  filePath: string;
-  fileName: string;
-  mimeType: string;
-  fileSize?: number;
-  folderId?: string;
-}): Promise<DriveUploadResult> {
-  const accessToken = await getGoogleDriveOAuthAccessToken();
-  if (!accessToken) {
-    throw new Error(
-      'Chưa cấu hình Google Drive Upload (GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET, GOOGLE_DRIVE_REFRESH_TOKEN).',
-    );
-  }
-
-  const size = params.fileSize ?? statSync(params.filePath).size;
-  const contentType = params.mimeType || 'application/octet-stream';
-  const targetFolderId = (params.folderId || process.env.GOOGLE_DRIVE_UPLOAD_FOLDER_ID || '').trim();
-
-  const metadata: Record<string, unknown> = {
-    name: params.fileName,
-    mimeType: contentType,
-  };
-  if (targetFolderId) {
-    metadata.parents = [targetFolderId];
-  }
-
-  // Bước 1: Khởi tạo phiên Resumable Upload trên Google Drive
-  const initRes = await fetchWithConnectTimeout(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json; charset=UTF-8',
-        'X-Upload-Content-Type': contentType,
-        'X-Upload-Content-Length': String(size),
-      },
-      body: JSON.stringify(metadata),
-    },
-    20000,
-  );
-
-  if (!initRes.ok) {
-    const errText = await initRes.text().catch(() => '');
-    throw new Error(`Không thể khởi tạo upload Google Drive (HTTP ${initRes.status}): ${errText.slice(0, 200)}`);
-  }
-
-  const uploadUrl = initRes.headers.get('location');
-  await initRes.body?.cancel();
-  if (!uploadUrl) {
-    throw new Error('Google Drive không trả về URL upload phiên làm việc.');
-  }
-
-  // Bước 2: Stream thẳng file từ ổ đĩa tạm lên Google Drive (không đọc cả file vào RAM)
-  const webBody = Readable.toWeb(createReadStream(params.filePath)) as unknown as BodyInit;
-  const uploadRes = await fetch(uploadUrl, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': contentType,
-      'Content-Length': String(size),
-    },
-    body: webBody,
-    // @ts-expect-error Node fetch requires duplex: 'half' when streaming request bodies
-    duplex: 'half',
-  });
-
-  if (!uploadRes.ok) {
-    const errText = await uploadRes.text().catch(() => '');
-    throw new Error(`Tải tệp lên Google Drive thất bại (HTTP ${uploadRes.status}): ${errText.slice(0, 200)}`);
-  }
-
-  const created = (await uploadRes.json()) as { id?: string; name?: string; webViewLink?: string };
-  if (!created.id) {
-    throw new Error('Google Drive không trả về file ID sau khi upload.');
-  }
-
-  // Bước 3: Bật quyền "Bất kỳ ai có đường liên kết – Người xem" để khách nhận email luôn xem & tải được
-  const permRes = await fetchWithConnectTimeout(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(created.id)}/permissions?supportsAllDrives=true`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json; charset=UTF-8',
-      },
-      body: JSON.stringify({
-        role: 'reader',
-        type: 'anyone',
-      }),
-    },
-    15000,
-  );
-  await permRes.body?.cancel();
-
-  return {
-    fileId: created.id,
-    name: created.name || params.fileName,
-    url: `https://drive.google.com/file/d/${created.id}/view`,
-  };
-}
-
 async function isGoogleUrlRedirectingToLogin(rawUrl: string): Promise<boolean> {
   if (!isSafeRemoteHttpUrl(rawUrl)) return false;
   try {
@@ -498,7 +279,7 @@ async function isGoogleUrlRedirectingToLogin(rawUrl: string): Promise<boolean> {
 }
 
 /**
- * Kiểm tra quyền truy cập/tải của link tài liệu (chỉ đọc, KHÔNG lưu tài liệu lên Cloudflare R2).
+ * Kiểm tra quyền truy cập/tải của link tài liệu (chỉ đọc, KHÔNG lưu tài liệu lên R2).
  */
 export async function checkResourceLinkAccess(rawUrl: string): Promise<ResourceLinkCheckResult> {
   const trimmed = (rawUrl || '').trim();
@@ -514,7 +295,7 @@ export async function checkResourceLinkAccess(rawUrl: string): Promise<ResourceL
     };
   }
 
-  const driveAuth = await getGoogleDriveAuth();
+  const driveApiKey = getGoogleDriveApiKey();
   const folderId = extractGoogleDriveFolderId(trimmed);
   if (folderId) {
     const loginBlocked = await isGoogleUrlRedirectingToLogin(trimmed);
@@ -529,7 +310,7 @@ export async function checkResourceLinkAccess(rawUrl: string): Promise<ResourceL
       };
     }
 
-    if (!driveAuth) {
+    if (!driveApiKey) {
       return {
         accessible: true,
         isFolder: true,
@@ -539,7 +320,7 @@ export async function checkResourceLinkAccess(rawUrl: string): Promise<ResourceL
       };
     }
 
-    const listing = await listGoogleDriveFolderFiles(folderId, driveAuth);
+    const listing = await listGoogleDriveFolderFiles(folderId, driveApiKey);
     if (!listing.ok) {
       return {
         accessible: !listing.isRestricted && !listing.empty,
@@ -555,10 +336,10 @@ export async function checkResourceLinkAccess(rawUrl: string): Promise<ResourceL
 
   const fileId = extractGoogleDriveFileId(trimmed);
   if (fileId) {
-    if (driveAuth) {
+    if (driveApiKey) {
       try {
-        const metaRes = await fetchGoogleDriveFileMeta(fileId, driveAuth);
-        if (!metaRes.ok || !metaRes.meta) {
+        const metaRes = await fetchGoogleDriveFileMeta(fileId, driveApiKey);
+        if (!metaRes.ok) {
           return {
             accessible: false,
             isRestricted: metaRes.isRestricted,
@@ -570,12 +351,12 @@ export async function checkResourceLinkAccess(rawUrl: string): Promise<ResourceL
         }
 
         // Kiểm tra nhanh quyền tải xuống (phát hiện trường hợp chủ file tắt quyền "Người xem có thể tải xuống")
-        const dlTarget = buildGoogleDriveApiDownloadUrl(fileId, metaRes.meta.mimeType, driveAuth);
+        const dlTarget = buildGoogleDriveApiDownloadUrl(fileId, metaRes.meta.mimeType, driveApiKey);
         const probeRes = await fetchWithConnectTimeout(
           dlTarget.url,
           {
             method: 'GET',
-            headers: dlTarget.exportExt ? dlTarget.headers : { ...dlTarget.headers, Range: 'bytes=0-0' },
+            headers: dlTarget.exportExt ? {} : { Range: 'bytes=0-0' },
           },
           15000,
         );
