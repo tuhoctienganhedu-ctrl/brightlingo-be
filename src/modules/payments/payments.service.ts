@@ -348,7 +348,7 @@ export class PaymentsService implements OnModuleInit {
     let targetUrl = (webhookUrl || process.env.PAYOS_WEBHOOK_URL || '').trim().replace(/\/+$/, '');
     if (!targetUrl) {
       if (process.env.NODE_ENV === 'production') {
-        targetUrl = 'https://brightlingo-be.onrender.com/api/webhooks/payos';
+        targetUrl = 'https://brightlingo-be-43sz.onrender.com/api/webhooks/payos';
       } else {
         throw new BadRequestException(
           'Ở môi trường local/dev, vui lòng cung cấp webhookUrl (ví dụ URL ngrok HTTPS) hoặc cấu hình PAYOS_WEBHOOK_URL trong .env để đăng ký với PayOS. PayOS không nhận URL localhost.',
