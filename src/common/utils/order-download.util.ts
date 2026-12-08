@@ -10,27 +10,39 @@ const CONTENT_TYPE_EXT_MAP: Record<string, string> = {
   'video/mp4': '.mp4',
 };
 
+const STALE_LEGACY_BACKEND_URL = /^https?:\/\/brightlingo-be\.onrender\.com$/i;
+
 /**
  * Chuẩn hóa URL công khai của Backend API (hỗ trợ Local, Render và custom domain).
+ * Tự bỏ qua URL dịch vụ Render cũ (brightlingo-be.onrender.com) nếu env cũ còn sót lại.
  */
 export function resolveBackendPublicUrl(configuredUrl?: string): string {
-  const explicit = (
-    process.env.PUBLIC_URL ||
-    process.env.BACKEND_URL ||
-    process.env.RENDER_EXTERNAL_URL ||
-    configuredUrl ||
-    ''
-  )
-    .trim()
-    .replace(/\/+$/, '');
+  const candidates = [
+    process.env.PUBLIC_URL,
+    process.env.BACKEND_URL,
+    process.env.RENDER_EXTERNAL_URL,
+    configuredUrl,
+  ];
 
-  if (explicit && !explicit.includes('localhost') && !explicit.includes('127.0.0.1')) {
-    return explicit;
+  for (const raw of candidates) {
+    const clean = (raw || '').trim().replace(/\/+$/, '');
+    if (
+      clean &&
+      !clean.includes('localhost') &&
+      !clean.includes('127.0.0.1') &&
+      !STALE_LEGACY_BACKEND_URL.test(clean)
+    ) {
+      return clean;
+    }
   }
+
   if (process.env.NODE_ENV === 'production') {
     return 'https://brightlingo-be-43sz.onrender.com';
   }
-  return explicit || 'http://localhost:4000';
+  const localRaw = (process.env.PUBLIC_URL || process.env.BACKEND_URL || configuredUrl || '')
+    .trim()
+    .replace(/\/+$/, '');
+  return localRaw || 'http://localhost:4000';
 }
 
 /**
