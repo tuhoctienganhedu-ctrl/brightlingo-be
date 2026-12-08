@@ -20,9 +20,11 @@ import { SecurityUtil } from '@/common/security/security.util';
 import {
   buildAttachmentFilename,
   buildGoogleDriveApiDownloadUrl,
+  buildGoogleDriveResourceKeyHeader,
   buildOrderDownloadUrl,
   extractGoogleDriveFileId,
   extractGoogleDriveFolderId,
+  extractGoogleDriveResourceKey,
   fetchGoogleDriveFileMeta,
   fetchWithConnectTimeout,
   getGoogleDriveApiKey,
@@ -564,6 +566,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
 
     const courseSlug = order.resolved_course_slug || order.course_slug || undefined;
     const driveApiKey = getGoogleDriveApiKey();
+    const resourceKey = extractGoogleDriveResourceKey(rawResourceLink);
 
     // 1. Thư mục Google Drive: tự nén .zip trực tiếp theo luồng stream về máy khách (KHÔNG lưu lên R2)
     const driveFolderId = extractGoogleDriveFolderId(rawResourceLink);
@@ -574,6 +577,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
           rawResourceLink,
           courseSlug,
           driveApiKey,
+          resourceKey,
           res,
         );
         if (streamed) return;
@@ -584,13 +588,14 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    // 2. File đơn trên Google Drive: stream trực tiếp qua Google Drive API (hỗ trợ cả file >100MB, KHÔNG lưu lên R2)
+    // 2. File đơn trên Google Drive (hoặc Google Docs/Sheets/Slides): stream trực tiếp qua Google Drive API (KHÔNG lưu lên R2)
     const driveFileId = extractGoogleDriveFileId(rawResourceLink);
     if (driveFileId && driveApiKey) {
       const streamed = await this.streamGoogleDriveFileViaApi(
         driveFileId,
         courseSlug,
         driveApiKey,
+        resourceKey,
         res,
       );
       if (streamed) return;
@@ -614,14 +619,20 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     fileId: string,
     courseSlug: string | undefined,
     driveApiKey: string,
+    resourceKey: string | null,
     res: Response,
   ): Promise<boolean> {
     try {
-      const metaRes = await fetchGoogleDriveFileMeta(fileId, driveApiKey);
-      if (!metaRes.ok) return false;
+      const metaRes = await fetchGoogleDriveFileMeta(fileId, driveApiKey, resourceKey);
+      if (!metaRes.ok || !metaRes.meta) return false;
 
       const dlTarget = buildGoogleDriveApiDownloadUrl(fileId, metaRes.meta.mimeType, driveApiKey);
-      const upstreamRes = await fetchWithConnectTimeout(dlTarget.url, { method: 'GET' }, 30000);
+      const rkHeaders = buildGoogleDriveResourceKeyHeader(fileId, resourceKey || metaRes.meta.resourceKey);
+      const upstreamRes = await fetchWithConnectTimeout(
+        dlTarget.url,
+        { method: 'GET', headers: rkHeaders },
+        30000,
+      );
       if (!upstreamRes.ok || !upstreamRes.body) {
         await upstreamRes.body?.cancel();
         return false;
@@ -661,10 +672,11 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     fallbackUrl: string,
     courseSlug: string | undefined,
     driveApiKey: string,
+    resourceKey: string | null,
     res: Response,
   ): Promise<boolean> {
-    const listing = await listGoogleDriveFolderFiles(folderId, driveApiKey);
-    if (!listing.ok) {
+    const listing = await listGoogleDriveFolderFiles(folderId, driveApiKey, resourceKey);
+    if (!listing.ok || !listing.files) {
       this.logger.warn(`Drive folder zip fallback (${folderId}): ${listing.reason}`);
       return false;
     }
@@ -699,7 +711,12 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       for (const { entry, zipPath } of listing.files) {
         if (aborted || res.writableEnded || res.destroyed) break;
         const dlTarget = buildGoogleDriveApiDownloadUrl(entry.id, entry.mimeType, driveApiKey);
-        const fileRes = await fetchWithConnectTimeout(dlTarget.url, { method: 'GET' }, 30000);
+        const rkHeaders = buildGoogleDriveResourceKeyHeader(entry.id, entry.resourceKey);
+        const fileRes = await fetchWithConnectTimeout(
+          dlTarget.url,
+          { method: 'GET', headers: rkHeaders },
+          30000,
+        );
         if (!fileRes.ok || !fileRes.body) {
           await fileRes.body?.cancel();
           this.logger.warn(`Skipped unreadable file in Drive folder (${entry.name}): HTTP ${fileRes.status}`);

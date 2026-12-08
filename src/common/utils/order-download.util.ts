@@ -162,12 +162,18 @@ export function extractGoogleDriveFolderId(rawUrl: string): string | null {
 }
 
 /**
- * Trích xuất File ID từ URL file đơn trên Google Drive.
+ * Trích xuất File ID từ URL file đơn trên Google Drive hoặc Google Docs / Sheets / Slides.
  */
 export function extractGoogleDriveFileId(rawUrl: string): string | null {
   try {
     const parsed = new URL(rawUrl.trim());
     const host = parsed.hostname.toLowerCase();
+    if (host === 'docs.google.com') {
+      return (
+        parsed.pathname.match(/\/(?:document|spreadsheets|presentation|file)\/d\/([a-zA-Z0-9_-]+)/)?.[1] ||
+        null
+      );
+    }
     if (host !== 'drive.google.com' && !host.endsWith('.drive.google.com')) {
       return null;
     }
@@ -175,6 +181,19 @@ export function extractGoogleDriveFileId(rawUrl: string): string | null {
       return null;
     }
     return parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]+)/)?.[1] || parsed.searchParams.get('id');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Trích xuất resourcekey (nếu có) trên các link Google Drive chia sẻ kiểu cũ (pre-2021).
+ */
+export function extractGoogleDriveResourceKey(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const rk = parsed.searchParams.get('resourcekey') || parsed.searchParams.get('resourceKey');
+    return rk && /^[a-zA-Z0-9_-]+$/.test(rk) ? rk : null;
   } catch {
     return null;
   }
@@ -193,12 +212,18 @@ export function resolveDocumentExtension(
     if (match) return match[1].toLowerCase();
   }
 
-  try {
-    const p = urlStr?.startsWith('/') ? urlStr : new URL(urlStr || '').pathname;
-    const m = p.match(/(\.[a-zA-Z0-9]{1,8})$/);
+  if (urlStr) {
+    let candidatePath = urlStr.trim();
+    if (/^https?:\/\//i.test(candidatePath)) {
+      try {
+        candidatePath = new URL(candidatePath).pathname;
+      } catch {
+        // Giữ nguyên chuỗi nếu không parse được URL
+      }
+    }
+    const lastSegment = candidatePath.split('/').pop() || candidatePath;
+    const m = lastSegment.match(/(\.[a-zA-Z0-9]{1,8})$/);
     if (m) return m[1].toLowerCase();
-  } catch {
-    // Ignore invalid URL
   }
 
   const mime = (contentType || '').split(';')[0].trim().toLowerCase();

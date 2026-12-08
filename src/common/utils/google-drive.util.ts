@@ -1,6 +1,7 @@
 import {
   extractGoogleDriveFileId,
   extractGoogleDriveFolderId,
+  extractGoogleDriveResourceKey,
   isSafeRemoteHttpUrl,
   resolveDownloadTarget,
 } from './order-download.util';
@@ -10,6 +11,7 @@ export interface DriveApiFileEntry {
   name: string;
   mimeType: string;
   size?: string;
+  resourceKey?: string;
 }
 
 export interface ResourceLinkCheckResult {
@@ -86,13 +88,22 @@ export interface DriveFileMetaResult {
   isRestricted?: boolean;
 }
 
+export function buildGoogleDriveResourceKeyHeader(
+  id: string,
+  resourceKey?: string | null,
+): Record<string, string> {
+  if (!resourceKey) return {};
+  return { 'X-Goog-Drive-Resource-Keys': `${id}/${resourceKey}` };
+}
+
 export async function fetchGoogleDriveFileMeta(
   fileId: string,
   driveApiKey: string,
+  resourceKey?: string | null,
 ): Promise<DriveFileMetaResult> {
   const res = await fetchWithConnectTimeout(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size&supportsAllDrives=true&key=${encodeURIComponent(driveApiKey)}`,
-    { method: 'GET' },
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,resourceKey&supportsAllDrives=true&key=${encodeURIComponent(driveApiKey)}`,
+    { method: 'GET', headers: buildGoogleDriveResourceKeyHeader(fileId, resourceKey) },
     15000,
   );
   if (!res.ok) {
@@ -110,6 +121,7 @@ export async function fetchGoogleDriveFileMeta(
 async function listDriveFolderChildren(
   folderId: string,
   driveApiKey: string,
+  resourceKey?: string | null,
 ): Promise<DriveApiFileEntry[]> {
   const entries: DriveApiFileEntry[] = [];
   let pageToken: string | undefined;
@@ -117,7 +129,7 @@ async function listDriveFolderChildren(
   do {
     const params = new URLSearchParams({
       q: `'${folderId}' in parents and trashed = false`,
-      fields: 'nextPageToken,files(id,name,mimeType,size)',
+      fields: 'nextPageToken,files(id,name,mimeType,size,resourceKey)',
       pageSize: '1000',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
@@ -127,7 +139,7 @@ async function listDriveFolderChildren(
 
     const res = await fetchWithConnectTimeout(
       `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
-      { method: 'GET' },
+      { method: 'GET', headers: buildGoogleDriveResourceKeyHeader(folderId, resourceKey) },
       20000,
     );
     if (!res.ok) {
@@ -163,10 +175,11 @@ export interface DriveFolderListingResult {
 export async function listGoogleDriveFolderFiles(
   rootFolderId: string,
   driveApiKey: string,
+  rootResourceKey?: string | null,
 ): Promise<DriveFolderListingResult> {
   try {
-    const rootMetaResult = await fetchGoogleDriveFileMeta(rootFolderId, driveApiKey);
-    if (!rootMetaResult.ok) {
+    const rootMetaResult = await fetchGoogleDriveFileMeta(rootFolderId, driveApiKey, rootResourceKey);
+    if (!rootMetaResult.ok || !rootMetaResult.meta) {
       return {
         ok: false,
         isRestricted: rootMetaResult.isRestricted,
@@ -178,15 +191,16 @@ export async function listGoogleDriveFolderFiles(
 
     const rootName = sanitizeZipSegment(rootMetaResult.meta.name || 'tai-lieu-engnest');
     const visitedFolders = new Set<string>([rootFolderId]);
-    const queue: Array<{ folderId: string; pathPrefix: string; depth: number }> = [
-      { folderId: rootFolderId, pathPrefix: rootName, depth: 0 },
+    const usedZipPaths = new Set<string>();
+    const queue: Array<{ folderId: string; resourceKey?: string | null; pathPrefix: string; depth: number }> = [
+      { folderId: rootFolderId, resourceKey: rootResourceKey || rootMetaResult.meta.resourceKey, pathPrefix: rootName, depth: 0 },
     ];
     const files: Array<{ entry: DriveApiFileEntry; zipPath: string }> = [];
     let estimatedBytes = 0;
 
     while (queue.length > 0) {
       const current = queue.shift()!;
-      const children = await listDriveFolderChildren(current.folderId, driveApiKey);
+      const children = await listDriveFolderChildren(current.folderId, driveApiKey, current.resourceKey);
 
       for (const item of children) {
         if (item.mimeType === DRIVE_SHORTCUT_MIME) continue;
@@ -196,6 +210,7 @@ export async function listGoogleDriveFolderFiles(
             visitedFolders.add(item.id);
             queue.push({
               folderId: item.id,
+              resourceKey: item.resourceKey,
               pathPrefix: `${current.pathPrefix}/${sanitizeZipSegment(item.name)}`,
               depth: current.depth + 1,
             });
@@ -214,9 +229,23 @@ export async function listGoogleDriveFolderFiles(
             ? `${safeName}${exportCfg.ext}`
             : safeName;
 
+        // Tránh trùng đường dẫn trong file .zip (Google Drive cho phép 2 file cùng tên trong 1 thư mục)
+        let candidateZipPath = `${current.pathPrefix}/${finalName}`;
+        let dupIndex = 2;
+        while (usedZipPaths.has(candidateZipPath.toLowerCase())) {
+          const dotIdx = finalName.lastIndexOf('.');
+          const uniqueName =
+            dotIdx > 0
+              ? `${finalName.slice(0, dotIdx)} (${dupIndex})${finalName.slice(dotIdx)}`
+              : `${finalName} (${dupIndex})`;
+          candidateZipPath = `${current.pathPrefix}/${uniqueName}`;
+          dupIndex++;
+        }
+        usedZipPaths.add(candidateZipPath.toLowerCase());
+
         files.push({
           entry: item,
-          zipPath: `${current.pathPrefix}/${finalName}`,
+          zipPath: candidateZipPath,
         });
 
         if (files.length > MAX_DRIVE_FOLDER_FILES) {
@@ -296,6 +325,7 @@ export async function checkResourceLinkAccess(rawUrl: string): Promise<ResourceL
   }
 
   const driveApiKey = getGoogleDriveApiKey();
+  const resourceKey = extractGoogleDriveResourceKey(trimmed);
   const folderId = extractGoogleDriveFolderId(trimmed);
   if (folderId) {
     const loginBlocked = await isGoogleUrlRedirectingToLogin(trimmed);
@@ -320,7 +350,7 @@ export async function checkResourceLinkAccess(rawUrl: string): Promise<ResourceL
       };
     }
 
-    const listing = await listGoogleDriveFolderFiles(folderId, driveApiKey);
+    const listing = await listGoogleDriveFolderFiles(folderId, driveApiKey, resourceKey);
     if (!listing.ok) {
       return {
         accessible: !listing.isRestricted && !listing.empty,
@@ -338,8 +368,8 @@ export async function checkResourceLinkAccess(rawUrl: string): Promise<ResourceL
   if (fileId) {
     if (driveApiKey) {
       try {
-        const metaRes = await fetchGoogleDriveFileMeta(fileId, driveApiKey);
-        if (!metaRes.ok) {
+        const metaRes = await fetchGoogleDriveFileMeta(fileId, driveApiKey, resourceKey);
+        if (!metaRes.ok || !metaRes.meta) {
           return {
             accessible: false,
             isRestricted: metaRes.isRestricted,
@@ -352,11 +382,12 @@ export async function checkResourceLinkAccess(rawUrl: string): Promise<ResourceL
 
         // Kiểm tra nhanh quyền tải xuống (phát hiện trường hợp chủ file tắt quyền "Người xem có thể tải xuống")
         const dlTarget = buildGoogleDriveApiDownloadUrl(fileId, metaRes.meta.mimeType, driveApiKey);
+        const rkHeaders = buildGoogleDriveResourceKeyHeader(fileId, resourceKey || metaRes.meta.resourceKey);
         const probeRes = await fetchWithConnectTimeout(
           dlTarget.url,
           {
             method: 'GET',
-            headers: dlTarget.exportExt ? {} : { Range: 'bytes=0-0' },
+            headers: dlTarget.exportExt ? rkHeaders : { ...rkHeaders, Range: 'bytes=0-0' },
           },
           15000,
         );
