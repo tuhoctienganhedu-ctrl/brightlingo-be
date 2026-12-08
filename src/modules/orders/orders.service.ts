@@ -12,14 +12,22 @@ import { createReadStream, existsSync, statSync } from 'fs';
 import { resolve, sep } from 'path';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import archiver from 'archiver';
 import type { Response } from 'express';
 import { DatabaseService } from '@/core/database';
 import { PaymentsService } from '@/modules/payments';
 import { SecurityUtil } from '@/common/security/security.util';
 import {
   buildAttachmentFilename,
+  buildGoogleDriveApiDownloadUrl,
   buildOrderDownloadUrl,
+  extractGoogleDriveFileId,
+  extractGoogleDriveFolderId,
+  fetchGoogleDriveFileMeta,
+  fetchWithConnectTimeout,
+  getGoogleDriveApiKey,
   isSafeRemoteHttpUrl,
+  listGoogleDriveFolderFiles,
   resolveDownloadTarget,
 } from '@/common/utils';
 import { CreateOrderDto } from './dto/create-order.dto';
@@ -555,6 +563,40 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     }
 
     const courseSlug = order.resolved_course_slug || order.course_slug || undefined;
+    const driveApiKey = getGoogleDriveApiKey();
+
+    // 1. Thư mục Google Drive: tự nén .zip trực tiếp theo luồng stream về máy khách (KHÔNG lưu lên R2)
+    const driveFolderId = extractGoogleDriveFolderId(rawResourceLink);
+    if (driveFolderId) {
+      if (driveApiKey) {
+        const streamed = await this.streamGoogleDriveFolderAsZip(
+          driveFolderId,
+          rawResourceLink,
+          courseSlug,
+          driveApiKey,
+          res,
+        );
+        if (streamed) return;
+      }
+      if (!res.headersSent) {
+        return res.redirect(302, rawResourceLink);
+      }
+      return;
+    }
+
+    // 2. File đơn trên Google Drive: stream trực tiếp qua Google Drive API (hỗ trợ cả file >100MB, KHÔNG lưu lên R2)
+    const driveFileId = extractGoogleDriveFileId(rawResourceLink);
+    if (driveFileId && driveApiKey) {
+      const streamed = await this.streamGoogleDriveFileViaApi(
+        driveFileId,
+        courseSlug,
+        driveApiKey,
+        res,
+      );
+      if (streamed) return;
+      if (res.headersSent) return;
+    }
+
     const target = resolveDownloadTarget(rawResourceLink);
 
     if (target.kind === 'redirect') {
@@ -566,6 +608,130 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     }
 
     return this.streamRemoteResource(target.fetchUrl, target.fallbackUrl, courseSlug, res);
+  }
+
+  private async streamGoogleDriveFileViaApi(
+    fileId: string,
+    courseSlug: string | undefined,
+    driveApiKey: string,
+    res: Response,
+  ): Promise<boolean> {
+    try {
+      const metaRes = await fetchGoogleDriveFileMeta(fileId, driveApiKey);
+      if (!metaRes.ok) return false;
+
+      const dlTarget = buildGoogleDriveApiDownloadUrl(fileId, metaRes.meta.mimeType, driveApiKey);
+      const upstreamRes = await fetchWithConnectTimeout(dlTarget.url, { method: 'GET' }, 30000);
+      if (!upstreamRes.ok || !upstreamRes.body) {
+        await upstreamRes.body?.cancel();
+        return false;
+      }
+
+      const contentType =
+        dlTarget.exportMime ||
+        upstreamRes.headers.get('content-type') ||
+        metaRes.meta.mimeType ||
+        'application/octet-stream';
+      const fallbackName =
+        dlTarget.exportExt && !metaRes.meta.name.toLowerCase().endsWith(dlTarget.exportExt)
+          ? `${metaRes.meta.name}${dlTarget.exportExt}`
+          : metaRes.meta.name;
+      const filename = buildAttachmentFilename(
+        courseSlug,
+        fallbackName,
+        contentType,
+        upstreamRes.headers.get('content-disposition'),
+      );
+      const contentLength = upstreamRes.headers.get('content-length') || (!dlTarget.exportExt ? metaRes.meta.size : null);
+      this.setDownloadHeaders(res, filename, contentType, contentLength);
+
+      const nodeStream = Readable.fromWeb(
+        upstreamRes.body as unknown as import('stream/web').ReadableStream,
+      );
+      await pipeline(nodeStream, res);
+      return true;
+    } catch (err: any) {
+      this.logger.warn(`Google Drive API file stream fallback (${fileId}): ${err?.message || err}`);
+      return res.headersSent;
+    }
+  }
+
+  private async streamGoogleDriveFolderAsZip(
+    folderId: string,
+    fallbackUrl: string,
+    courseSlug: string | undefined,
+    driveApiKey: string,
+    res: Response,
+  ): Promise<boolean> {
+    const listing = await listGoogleDriveFolderFiles(folderId, driveApiKey);
+    if (!listing.ok) {
+      this.logger.warn(`Drive folder zip fallback (${folderId}): ${listing.reason}`);
+      return false;
+    }
+
+    const zipFilename = buildAttachmentFilename(
+      courseSlug || listing.rootName,
+      `${listing.rootName}.zip`,
+      'application/zip',
+      null,
+    );
+    this.setDownloadHeaders(res, zipFilename, 'application/zip', null);
+
+    const archive = archiver('zip', { zlib: { level: 5 } });
+    let aborted = false;
+
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        aborted = true;
+        archive.abort();
+      }
+    });
+
+    const archiveDone = new Promise<void>((resolveDone, rejectDone) => {
+      archive.on('error', rejectDone);
+      res.on('finish', resolveDone);
+      res.on('close', resolveDone);
+    });
+
+    archive.pipe(res);
+
+    try {
+      for (const { entry, zipPath } of listing.files) {
+        if (aborted || res.writableEnded || res.destroyed) break;
+        const dlTarget = buildGoogleDriveApiDownloadUrl(entry.id, entry.mimeType, driveApiKey);
+        const fileRes = await fetchWithConnectTimeout(dlTarget.url, { method: 'GET' }, 30000);
+        if (!fileRes.ok || !fileRes.body) {
+          await fileRes.body?.cancel();
+          this.logger.warn(`Skipped unreadable file in Drive folder (${entry.name}): HTTP ${fileRes.status}`);
+          continue;
+        }
+
+        const fileStream = Readable.fromWeb(
+          fileRes.body as unknown as import('stream/web').ReadableStream,
+        );
+        await new Promise<void>((resolveEntry, rejectEntry) => {
+          fileStream.once('end', resolveEntry);
+          fileStream.once('close', resolveEntry);
+          fileStream.once('error', rejectEntry);
+          archive.append(fileStream, { name: zipPath });
+        });
+      }
+
+      if (!aborted) {
+        await archive.finalize();
+      }
+      await archiveDone;
+      return true;
+    } catch (err: any) {
+      this.logger.warn(`Drive folder stream zip interrupted (${folderId}, fallback=${fallbackUrl}): ${err?.message || err}`);
+      if (!res.headersSent) {
+        return false;
+      }
+      if (!res.writableEnded) {
+        res.end();
+      }
+      return true;
+    }
   }
 
   private setDownloadHeaders(

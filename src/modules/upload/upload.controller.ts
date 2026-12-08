@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'fs';
 import { randomBytes } from 'crypto';
 import type { Request } from 'express';
 import { SecurityUtil } from '@/common/security/security.util';
-import { ALLOWED_DOCUMENT_EXTS } from '@/common/utils';
+import { checkResourceLinkAccess } from '@/common/utils';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { StorageService } from '@/core/storage';
 
@@ -51,22 +51,6 @@ const imageStorage = diskStorage({
     const ext = extname(file.originalname).toLowerCase();
     const safeExt = ALLOWED_IMAGE_EXTS.has(ext) ? ext : '.jpg';
     cb(null, `image-${Date.now()}-${randomHex}${safeExt}`);
-  },
-});
-
-const documentStorage = diskStorage({
-  destination: (req, file, cb) => {
-    const uploadPath = join(process.cwd(), 'uploads', 'documents');
-    if (!existsSync(uploadPath)) {
-      mkdirSync(uploadPath, { recursive: true });
-    }
-    cb(null, uploadPath);
-  },
-  filename: (req, file, cb) => {
-    const randomHex = randomBytes(16).toString('hex');
-    const ext = extname(file.originalname).toLowerCase();
-    const safeExt = ALLOWED_DOCUMENT_EXTS.has(ext) ? ext : '.pdf';
-    cb(null, `doc-${Date.now()}-${randomHex}${safeExt}`);
   },
 });
 
@@ -218,72 +202,19 @@ export class UploadController {
     };
   }
 
-  @Post('document')
-  @UseInterceptors(
-    FileInterceptor('file', {
-      storage: documentStorage,
-      limits: { fileSize: 200 * 1024 * 1024 }, // 200MB max
-      fileFilter: (req, file, cb) => {
-        const ext = extname(file.originalname).toLowerCase();
-        if (ALLOWED_DOCUMENT_EXTS.has(ext)) {
-          cb(null, true);
-        } else {
-          cb(
-            new BadRequestException(
-              'Định dạng tài liệu không được hỗ trợ. Chỉ chấp nhận .pdf, .zip, .rar, .epub, .docx, .xlsx, .pptx, .mp3, .m4a, .mp4.',
-            ),
-            false,
-          );
-        }
-      },
-    }),
-  )
-  async uploadDocument(@UploadedFile() file: any, @Req() req: Request) {
-    if (!file) {
-      throw new BadRequestException('Không tìm thấy tệp tài liệu được tải lên.');
-    }
-
-    let fileUrl: string;
-    if (this.storageService.isR2Configured()) {
-      try {
-        const buffer = readFileSync(file.path);
-        const r2Key = `documents/${file.filename}`;
-        fileUrl = await this.storageService.uploadFile(
-          buffer,
-          r2Key,
-          file.mimetype || 'application/octet-stream',
-          'attachment',
-        );
-        try {
-          unlinkSync(file.path);
-        } catch {}
-      } catch {
-        const baseUrl = this.getPublicBaseUrl(req);
-        fileUrl = `${baseUrl}/uploads/documents/${file.filename}`;
-      }
-    } else {
-      const baseUrl = this.getPublicBaseUrl(req);
-      fileUrl = `${baseUrl}/uploads/documents/${file.filename}`;
-    }
-
-    return {
-      success: true,
-      url: fileUrl,
-      filename: file.filename,
-      originalName: SecurityUtil.sanitizeText(file.originalname),
-      size: file.size,
-    };
-  }
-
-  @Post('document-from-url')
-  async mirrorDocumentFromUrl(@Body() body?: { url?: string }) {
+  // Kiểm tra quyền xem/tải của link tài liệu (Google Drive / PDF ngoài) - chỉ kiểm tra, KHÔNG đẩy tài liệu lên R2
+  @Post(['check-resource-link', 'document-from-url'])
+  async checkResourceLink(@Body() body?: { url?: string }) {
     const cleanUrl = SecurityUtil.sanitizeUrl(body?.url || '', 'Link tài liệu');
     if (!cleanUrl) {
       throw new BadRequestException('Vui lòng cung cấp đường dẫn tài liệu hợp lệ.');
     }
-    const result = await this.storageService.mirrorDocumentUrlToR2(cleanUrl);
+    const result = await checkResourceLinkAccess(cleanUrl);
     return {
       success: true,
+      url: cleanUrl,
+      mirrored: false,
+      reason: result.warning,
       ...result,
     };
   }
