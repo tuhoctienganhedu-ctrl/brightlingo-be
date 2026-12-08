@@ -2,7 +2,7 @@ import { Injectable, NotFoundException, BadRequestException, Logger } from '@nes
 import { DatabaseService } from '@/core/database';
 import { MailService } from '@/core/mail';
 import { ConfigService } from '@nestjs/config';
-import { formatVND } from '@/common/utils';
+import { buildOrderDownloadUrl, formatVND } from '@/common/utils';
 
 @Injectable()
 export class EmailService {
@@ -12,7 +12,7 @@ export class EmailService {
     private readonly db: DatabaseService,
     private readonly mail: MailService,
     private readonly configService: ConfigService,
-  ) {}
+  ) { }
 
   // Gửi email tài liệu tự động sau khi Paid (BR-05) hoặc Resend từ CMS (BR-06)
   async sendDeliveryEmail(orderId: string, isResend = false, adminId?: number, adminName?: string) {
@@ -107,7 +107,8 @@ export class EmailService {
     const { supportEmail, supportPhone, siteName, communityLink } = await this.getBrandingSettings();
     const paymentTime = order.paid_at ? new Date(order.paid_at).toLocaleString('vi-VN') : new Date().toLocaleString('vi-VN');
     const amountPaid = formatVND(order.total_amount);
-    const resourceLink = order.resource_link || 'https://pub-7882fb2772604ee8b8c80f6aa7e66d0a.r2.dev/documents/engnest-tieng-anh-giao-tiep-co-ban.pdf';
+    const configuredBackendUrl = this.configService.get<string>('app.publicUrl');
+    const resourceLink = buildOrderDownloadUrl(order.id, configuredBackendUrl);
 
     const defaultProductTitle = isEbookOrder ? 'Ebook EngNest' : 'Khóa học EngNest';
     const replacements: Record<string, string> = {
@@ -238,9 +239,9 @@ export class EmailService {
     const res = isNum
       ? await this.db.query(`SELECT * FROM email_templates WHERE id = $1 LIMIT 1`, [Number(id)])
       : await this.db.query(
-          `SELECT * FROM email_templates WHERE code = $1 OR code = 'ORDER_PAID_RESOURCE_DELIVERY' ORDER BY id ASC LIMIT 1`,
-          [id],
-        );
+        `SELECT * FROM email_templates WHERE code = $1 OR code = 'ORDER_PAID_RESOURCE_DELIVERY' ORDER BY id ASC LIMIT 1`,
+        [id],
+      );
     if (res.rows.length === 0) {
       throw new NotFoundException(`Không tìm thấy mẫu email: ${id}`);
     }

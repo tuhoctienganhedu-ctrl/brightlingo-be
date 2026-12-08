@@ -1,8 +1,27 @@
-import { Injectable, NotFoundException, BadRequestException, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+  OnModuleInit,
+  OnModuleDestroy,
+} from '@nestjs/common';
 import { randomBytes } from 'crypto';
+import { createReadStream, existsSync, statSync } from 'fs';
+import { resolve, sep } from 'path';
+import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
+import type { Response } from 'express';
 import { DatabaseService } from '@/core/database';
 import { PaymentsService } from '@/modules/payments';
 import { SecurityUtil } from '@/common/security/security.util';
+import {
+  buildAttachmentFilename,
+  buildOrderDownloadUrl,
+  isSafeRemoteHttpUrl,
+  resolveDownloadTarget,
+} from '@/common/utils';
 import { CreateOrderDto } from './dto/create-order.dto';
 
 @Injectable()
@@ -369,7 +388,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
           [orderRecord.course_id, orderRecord.course_slug],
         );
         if (courseQueryResult.rows.length > 0 && courseQueryResult.rows[0].resource_link) {
-          resourceLink = courseQueryResult.rows[0].resource_link;
+          resourceLink = buildOrderDownloadUrl(orderRecord.id);
         }
 
         const DEFAULT_COMMUNITY_URL = 'https://zolink.vn/cong-dong-tu-hoc-tieng-anh';
@@ -504,5 +523,157 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
                 ? 'Cancelled'
                 : r.status,
     };
+  }
+
+  /**
+   * Tải trực tiếp tệp tài liệu về máy với header Content-Disposition: attachment.
+   * Bảo mật N-01 & BR-05: Chỉ cho phép tải bằng orderId bí mật (không dùng orderCode công khai) khi đơn đã PAID.
+   */
+  async downloadResource(orderId: string, res: Response) {
+    const orderRes = await this.db.query(
+      `SELECT o.id, o.status, o.course_slug,
+              c.resource_link, c.slug AS resolved_course_slug
+       FROM orders o
+       LEFT JOIN courses c ON (o.course_id = c.id OR o.course_slug = c.slug)
+       WHERE o.id = $1
+       LIMIT 1`,
+      [orderId],
+    );
+
+    if (orderRes.rows.length === 0) {
+      throw new NotFoundException('Không tìm thấy đơn hàng hoặc liên kết tải không hợp lệ.');
+    }
+
+    const order = orderRes.rows[0];
+    if (order.status !== 'PAID') {
+      throw new ForbiddenException('Đơn hàng chưa hoàn tất thanh toán để tải tài liệu.');
+    }
+
+    const rawResourceLink = String(order.resource_link || '').trim();
+    if (!rawResourceLink) {
+      throw new NotFoundException('Sản phẩm này chưa có đường dẫn tài liệu. Vui lòng liên hệ bộ phận hỗ trợ.');
+    }
+
+    const courseSlug = order.resolved_course_slug || order.course_slug || undefined;
+    const target = resolveDownloadTarget(rawResourceLink);
+
+    if (target.kind === 'redirect') {
+      return res.redirect(302, target.url);
+    }
+
+    if (target.kind === 'local') {
+      return this.streamLocalResource(target.relativePath, courseSlug, res);
+    }
+
+    return this.streamRemoteResource(target.fetchUrl, target.fallbackUrl, courseSlug, res);
+  }
+
+  private setDownloadHeaders(
+    res: Response,
+    filename: string,
+    contentType: string,
+    contentLength?: string | number | null,
+  ) {
+    res.setHeader('Content-Type', contentType || 'application/octet-stream');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    );
+    if (contentLength !== undefined && contentLength !== null && String(contentLength).trim() !== '') {
+      res.setHeader('Content-Length', String(contentLength));
+    }
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+  }
+
+  private async streamLocalResource(
+    relativePath: string,
+    courseSlug: string | undefined,
+    res: Response,
+  ) {
+    const uploadsRoot = resolve(process.cwd(), 'uploads');
+    const cleanSubPath = relativePath.replace(/^\/uploads\//, '');
+    const resolvedPath = resolve(uploadsRoot, cleanSubPath);
+
+    if (!resolvedPath.startsWith(uploadsRoot + sep) || !existsSync(resolvedPath)) {
+      throw new NotFoundException('Không tìm thấy tệp tài liệu trên hệ thống.');
+    }
+
+    const stat = statSync(resolvedPath);
+    const filename = buildAttachmentFilename(courseSlug, relativePath, null);
+    const mimeType = filename.endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream';
+    this.setDownloadHeaders(res, filename, mimeType, stat.size);
+
+    try {
+      await pipeline(createReadStream(resolvedPath), res);
+    } catch (err: any) {
+      if (!res.headersSent) throw err;
+      this.logger.warn(`Local resource stream interrupted: ${err?.message || err}`);
+    }
+  }
+
+  private async streamRemoteResource(
+    fetchUrl: string,
+    fallbackUrl: string,
+    courseSlug: string | undefined,
+    res: Response,
+  ) {
+    let currentUrl = fetchUrl;
+    let upstreamRes: globalThis.Response | null = null;
+
+    try {
+      for (let hop = 0; hop <= 5; hop++) {
+        if (!isSafeRemoteHttpUrl(currentUrl)) {
+          return res.redirect(302, fallbackUrl);
+        }
+        const candidate = await fetch(currentUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(30000),
+        });
+        if (candidate.status >= 300 && candidate.status < 400) {
+          const location = candidate.headers.get('location');
+          await candidate.body?.cancel();
+          if (!location) break;
+          currentUrl = new URL(location, currentUrl).toString();
+          continue;
+        }
+        upstreamRes = candidate;
+        break;
+      }
+    } catch (err: any) {
+      this.logger.warn(`Failed upstream download fetch (${currentUrl}): ${err?.message || err}`);
+      if (!res.headersSent) return res.redirect(302, fallbackUrl);
+      return;
+    }
+
+    if (!upstreamRes || !upstreamRes.ok || !upstreamRes.body) {
+      await upstreamRes?.body?.cancel();
+      if (!res.headersSent) return res.redirect(302, fallbackUrl);
+      return;
+    }
+
+    const upstreamContentType = upstreamRes.headers.get('content-type') || 'application/octet-stream';
+    if (upstreamContentType.toLowerCase().includes('text/html')) {
+      await upstreamRes.body.cancel();
+      if (!res.headersSent) return res.redirect(302, fallbackUrl);
+      return;
+    }
+
+    const filename = buildAttachmentFilename(
+      courseSlug,
+      currentUrl,
+      upstreamContentType,
+      upstreamRes.headers.get('content-disposition'),
+    );
+    const contentLength = upstreamRes.headers.get('content-length');
+    this.setDownloadHeaders(res, filename, upstreamContentType, contentLength);
+
+    try {
+      const nodeStream = Readable.fromWeb(upstreamRes.body as unknown as import('stream/web').ReadableStream);
+      await pipeline(nodeStream, res);
+    } catch (err: any) {
+      this.logger.warn(`Remote resource stream interrupted: ${err?.message || err}`);
+    }
   }
 }

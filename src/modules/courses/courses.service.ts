@@ -120,13 +120,12 @@ export class CoursesService implements OnModuleInit {
    */
   private async cleanupCourseData() {
     try {
-      // 1. Gắn file tài liệu học tập chính thức PDF (R2 CDN) cho toàn bộ các khóa học trên production
+      // 1. Gắn file tài liệu học tập mặc định cho các khóa học trống hoặc còn placeholder mẫu cũ (giữ nguyên link R2 và Google Drive thật)
       await this.db.query(`
         UPDATE courses 
         SET resource_link = 'https://pub-7882fb2772604ee8b8c80f6aa7e66d0a.r2.dev/documents/engnest-tieng-anh-giao-tiep-co-ban.pdf'
         WHERE resource_link IS NULL 
            OR resource_link = '' 
-           OR resource_link ILIKE '%drive.google.com%' 
            OR resource_link ILIKE '%brightlingo%'
            OR resource_link ILIKE '%tai-lieu-english-for-real-life-vip%'
            OR resource_link ILIKE '%test-engnest-demo%';

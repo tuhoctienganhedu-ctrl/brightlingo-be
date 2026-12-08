@@ -1,4 +1,5 @@
-import { Controller, Post, Get, Param, Body, Query } from '@nestjs/common';
+import { Controller, Post, Get, Param, Body, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { OrdersService } from './orders.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 
@@ -16,6 +17,15 @@ export class OrdersController {
   @Get(':id/status')
   async getOrderPaymentStatus(@Param('id') orderId: string, @Query('email') email?: string) {
     return this.ordersService.getStatus(orderId, email);
+  }
+
+  // Tải trực tiếp tài liệu xuống thiết bị (Laptop / Mobile) - Bảo mật N-01: xác minh qua orderId bí mật khi đơn PAID
+  @Get(':id/download')
+  async downloadOrderResource(
+    @Param('id') orderId: string,
+    @Res() res: Response,
+  ) {
+    return this.ordersService.downloadResource(orderId, res);
   }
 
   // Khách hàng hủy thanh toán hoặc chuyển về từ cổng PayOS Cancel
