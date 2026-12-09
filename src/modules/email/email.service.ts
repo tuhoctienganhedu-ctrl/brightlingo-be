@@ -123,7 +123,7 @@ export class EmailService implements OnModuleInit {
             <ul style="margin: 0; padding-left: 20px;">
               <li style="margin-bottom: 6px;">Bạn có thể tải về điện thoại hoặc máy tính để học trọn đời không giới hạn thời gian.</li>
               <li style="margin-bottom: 6px;">Nếu bạn thấy thư này trong mục <strong>Thư rác / Spam</strong> (hoặc không bấm được nút phía trên), vui lòng bấm <strong>“Không phải thư rác” (Report not spam)</strong> để chuyển thư về Hộp thư đến (Inbox), hoặc copy đường dẫn dự phòng bên dưới dán vào trình duyệt.</li>
-              <li style="margin-bottom: 4px; word-break: break-all;">Link tải tài liệu dự phòng: <br><a href="{{resource_link}}" style="color: #0B6E6E; font-weight: 600;">{{resource_link}}</a></li>
+              <li style="margin-bottom: 4px; word-break: break-all;">Link tải tài liệu dự phòng: <br><a href="{{backup_resource_link}}" style="color: #0B6E6E; font-weight: 600;">{{backup_resource_link}}</a></li>
               <li style="word-break: break-all;">Link nhóm cộng đồng dự phòng: <br><a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></li>
             </ul>
           </div>
@@ -135,7 +135,7 @@ export class EmailService implements OnModuleInit {
             <p style="margin: 0;">Hotline / Zalo: <strong>{{support_phone}}</strong> | Email: <strong>{{support_email}}</strong></p>
           </div>
         </div>`,
-        body_text: `Xin chào {{customer_name}},\n\nĐơn hàng #{{order_code}} ({{course_name}}) đã thanh toán thành công với số tiền {{amount_paid}}.\n\nLink tải tài liệu trọn đời (dự phòng copy dán trình duyệt): {{resource_link}}\n\nTham gia Cộng đồng Tự học tiếng Anh tại: {{community_link}}\n\nLưu ý: Nếu email nằm trong mục Thư rác / Spam, vui lòng bấm "Không phải thư rác" (Report not spam) để chuyển về Hộp thư đến (Inbox) hoặc copy trực tiếp link dự phòng ở trên dán vào trình duyệt.\n\nHotline hỗ trợ: {{support_phone}} | Email: {{support_email}}`,
+        body_text: `Xin chào {{customer_name}},\n\nĐơn hàng #{{order_code}} ({{course_name}}) đã thanh toán thành công với số tiền {{amount_paid}}.\n\nLink tải tài liệu trọn đời: {{resource_link}}\nLink tải tài liệu dự phòng (copy dán trình duyệt): {{backup_resource_link}}\n\nTham gia Cộng đồng Tự học tiếng Anh tại: {{community_link}}\n\nLưu ý: Nếu email nằm trong mục Thư rác / Spam, vui lòng bấm "Không phải thư rác" (Report not spam) để chuyển về Hộp thư đến (Inbox) hoặc copy trực tiếp link dự phòng ở trên dán vào trình duyệt.\n\nHotline hỗ trợ: {{support_phone}} | Email: {{support_email}}`,
       };
     }
 
@@ -145,6 +145,7 @@ export class EmailService implements OnModuleInit {
     const amountPaid = formatVND(order.total_amount);
     const configuredFrontendUrl = this.configService.get<string>('app.frontendUrl');
     const resourceLink = buildOrderDeliveryPageUrl(order.id, configuredFrontendUrl);
+    const backupResourceLink = this.resolveBackupResourceLink(order.resource_link, resourceLink);
 
     const defaultProductTitle = isEbookOrder ? 'Ebook EngNest' : 'Khóa học EngNest';
     const replacements: Record<string, string> = {
@@ -160,8 +161,10 @@ export class EmailService implements OnModuleInit {
       '{so_tien}': amountPaid,
       '{{payment_time}}': paymentTime,
       '{thoi_gian}': paymentTime,
-      '{{resource_link}}': resourceLink, // Render link thật tại backend (BR-11)
+      '{{resource_link}}': resourceLink, // Nút chính giữ nguyên luồng /tai-lieu/<orderId> (BR-11)
       '{link_drive}': resourceLink,
+      '{{backup_resource_link}}': backupResourceLink, // Link dự phòng lấy động theo CMS của từng sản phẩm
+      '{link_du_phong}': backupResourceLink,
       '{{community_link}}': communityLink,
       '{link_cong_dong}': communityLink,
       '{{support_email}}': supportEmail,
@@ -355,6 +358,14 @@ export class EmailService implements OnModuleInit {
     return `${rawText}\n\nTham gia Cộng đồng Tự học tiếng Anh tại: {{community_link}}`;
   }
 
+  private resolveBackupResourceLink(rawCmsResourceLink: unknown, fallbackDeliveryUrl: string): string {
+    const clean = String(rawCmsResourceLink || '').trim();
+    if (/^https?:\/\//i.test(clean)) {
+      return clean;
+    }
+    return fallbackDeliveryUrl;
+  }
+
   private ensureBackupLinksAndSpamNoticeInHtml(rawHtml: string): string {
     if (!rawHtml) return rawHtml;
     if (rawHtml.includes('Không phải thư rác')) {
@@ -366,7 +377,7 @@ export class EmailService implements OnModuleInit {
     <p style="margin: 0 0 6px 0; font-weight: 600; color: #334155;">Lưu ý quan trọng &amp; Link dự phòng:</p>
     <ul style="margin: 0; padding-left: 20px;">
       <li style="margin-bottom: 6px;">Nếu email này nằm trong mục <strong>Thư rác / Spam</strong> (khiến nút bấm phía trên tạm thời không hoạt động), vui lòng bấm <strong>“Không phải thư rác” (Report not spam)</strong> để chuyển thư về Hộp thư đến (Inbox), hoặc copy đường dẫn dự phòng bên dưới dán vào trình duyệt.</li>
-      <li style="margin-bottom: 4px; word-break: break-all;">Link tải tài liệu dự phòng: <br><a href="{{resource_link}}" style="color: #0B6E6E; font-weight: 600;">{{resource_link}}</a></li>
+      <li style="margin-bottom: 4px; word-break: break-all;">Link tải tài liệu dự phòng: <br><a href="{{backup_resource_link}}" style="color: #0B6E6E; font-weight: 600;">{{backup_resource_link}}</a></li>
       <li style="word-break: break-all;">Link nhóm cộng đồng dự phòng: <br><a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></li>
     </ul>
   </div>`;
@@ -383,7 +394,7 @@ export class EmailService implements OnModuleInit {
     if (rawText.includes('Không phải thư rác')) {
       return rawText;
     }
-    return `${rawText}\n\nLink tải tài liệu dự phòng: {{resource_link}}\nLink nhóm cộng đồng dự phòng: {{community_link}}\nLưu ý: Nếu email nằm trong mục Thư rác / Spam, vui lòng bấm "Không phải thư rác" (Report not spam) để chuyển về Hộp thư đến (Inbox) hoặc copy trực tiếp link dự phòng ở trên dán vào trình duyệt.`;
+    return `${rawText}\n\nLink tải tài liệu dự phòng: {{backup_resource_link}}\nLink nhóm cộng đồng dự phòng: {{community_link}}\nLưu ý: Nếu email nằm trong mục Thư rác / Spam, vui lòng bấm "Không phải thư rác" (Report not spam) để chuyển về Hộp thư đến (Inbox) hoặc copy trực tiếp link dự phòng ở trên dán vào trình duyệt.`;
   }
 
   // Thông tin thương hiệu/hỗ trợ lấy từ bảng settings (CMS), fallback về cấu hình môi trường.
@@ -438,8 +449,10 @@ export class EmailService implements OnModuleInit {
       '{so_tien}': '199.000',
       '{{payment_time}}': new Date().toLocaleString('vi-VN'),
       '{thoi_gian}': new Date().toLocaleString('vi-VN'),
-      '{{resource_link}}': 'https://pub-7882fb2772604ee8b8c80f6aa7e66d0a.r2.dev/documents/engnest-tieng-anh-giao-tiep-co-ban.pdf',
-      '{link_drive}': 'https://pub-7882fb2772604ee8b8c80f6aa7e66d0a.r2.dev/documents/engnest-tieng-anh-giao-tiep-co-ban.pdf',
+      '{{resource_link}}': 'https://tuhoctienganh-edu.vercel.app/tai-lieu/demo-order',
+      '{link_drive}': 'https://tuhoctienganh-edu.vercel.app/tai-lieu/demo-order',
+      '{{backup_resource_link}}': 'https://pub-7882fb2772604ee8b8c80f6aa7e66d0a.r2.dev/documents/engnest-tieng-anh-giao-tiep-co-ban.pdf',
+      '{link_du_phong}': 'https://pub-7882fb2772604ee8b8c80f6aa7e66d0a.r2.dev/documents/engnest-tieng-anh-giao-tiep-co-ban.pdf',
       '{{community_link}}': communityLink,
       '{link_cong_dong}': communityLink,
       '{{support_email}}': supportEmail,
