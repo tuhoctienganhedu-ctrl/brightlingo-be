@@ -442,9 +442,11 @@ export class SettingsService {
       zalo_url: map.zalo_url || 'https://zalo.me/0989898989',
       fanpage_url: map.fanpage_url || 'https://facebook.com/engnest.vn',
       community_group_url:
-        map.community_group_url && !map.community_group_url.includes('facebook.com/groups/tienganhtainha')
+        map.community_group_url &&
+        !map.community_group_url.includes('facebook.com/groups/tienganhtainha') &&
+        !map.community_group_url.includes('zolink.vn/cong-dong-tu-hoc-tieng-anh')
           ? map.community_group_url
-          : 'https://zolink.vn/cong-dong-tu-hoc-tieng-anh',
+          : 'https://zalo.me/g/gjztkodbxerccjgkgbn1',
       community_group_name: map.community_group_name || 'Cộng đồng Tự học tiếng Anh',
       community_members: map.community_members || '12.000+',
       youtube_tiktok_url: map.youtube_tiktok_url || '',

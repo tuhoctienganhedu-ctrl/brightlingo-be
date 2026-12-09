@@ -5,7 +5,7 @@ export const mailConfig = registerAs('mail', () => ({
   fromEmail: process.env.MAIL_FROM || 'hotro@engnest.vn',
   supportEmail: process.env.SUPPORT_EMAIL || 'hotro@engnest.vn',
   supportPhone: process.env.SUPPORT_PHONE || '1900 8989',
-  relayUrl: process.env.MAIL_RELAY_URL || 'https://brightlingo-fe.vercel.app/api/mail/send',
+  relayUrl: process.env.MAIL_RELAY_URL || 'https://tuhoctienganh-edu.vercel.app/api/mail/send',
   relaySecret: process.env.MAIL_RELAY_SECRET || 'engnest_secret_mail_relay_2026',
   smtp: {
     host: process.env.SMTP_HOST || 'smtp.gmail.com',

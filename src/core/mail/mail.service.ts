@@ -65,13 +65,20 @@ export class MailService {
     // 3. Gửi trực tiếp qua SMTP (Nodemailer) nếu có thông tin (dùng cho local hoặc server mở cổng)
     if (hasSmtp) {
       try {
+        const isGmailSmtp = smtpUser!.toLowerCase().endsWith('@gmail.com');
+        const safeSmtpFrom =
+          isGmailSmtp && !fromEmail.toLowerCase().includes(smtpUser!.toLowerCase())
+            ? `EngNest <${smtpUser}>`
+            : fromEmail.includes('<')
+              ? fromEmail
+              : `EngNest <${smtpUser}>`;
         return await this.sendViaSmtp(options, {
           host: smtpHost,
           port: smtpPort,
           secure: smtpSecure,
           user: smtpUser,
           pass: smtpPass,
-          from: fromEmail.includes('<') ? fromEmail : `EngNest <${smtpUser}>`,
+          from: safeSmtpFrom,
         });
       } catch (smtpErr: any) {
         this.logger.error(`[MailService] Gửi qua SMTP thất bại: ${smtpErr?.message || smtpErr}`);
@@ -172,6 +179,7 @@ export class MailService {
 
     const info = await this.smtpTransporter.sendMail({
       from: config.from,
+      replyTo: isGmail ? cleanUser : undefined,
       to: options.to,
       subject: options.subject,
       html: options.html,

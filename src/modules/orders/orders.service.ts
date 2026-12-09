@@ -384,37 +384,38 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     // 1. Truy vấn bằng orderId bí mật (UUID / ID nội bộ mà hệ thống sinh ra lúc tạo đơn)
     // HOẶC 2. Có email đối chiếu khớp với email người mua
     // Ngăn chặn kẻ xấu đoán mò mã 6 số công khai (EN-xxxxxx) để lấy tài liệu/link nhóm trái phép.
+    const isQueriedBySecretOrderId = orderIdOrCode === orderRecord.id;
+    const isEmailVerified = Boolean(
+      verifyEmail &&
+        verifyEmail.toLowerCase().trim() === (orderRecord.customer_email || '').toLowerCase().trim(),
+    );
+    const isAuthorizedOrderAccess = isQueriedBySecretOrderId || isEmailVerified;
+
     let resourceLink: string | undefined = undefined;
     let communityLink: string | undefined = undefined;
-    if (orderRecord.status === 'PAID') {
-      const isQueriedBySecretOrderId = (orderIdOrCode === orderRecord.id);
-      const isEmailVerified = Boolean(
-        verifyEmail && verifyEmail.toLowerCase().trim() === (orderRecord.customer_email || '').toLowerCase().trim(),
+    if (orderRecord.status === 'PAID' && isAuthorizedOrderAccess) {
+      const courseQueryResult = await this.db.query(
+        `SELECT resource_link FROM courses WHERE id = $1 OR slug = $2`,
+        [orderRecord.course_id, orderRecord.course_slug],
       );
+      if (courseQueryResult.rows.length > 0 && courseQueryResult.rows[0].resource_link) {
+        resourceLink = buildOrderDownloadUrl(orderRecord.id);
+      }
 
-      if (isQueriedBySecretOrderId || isEmailVerified) {
-        const courseQueryResult = await this.db.query(
-          `SELECT resource_link FROM courses WHERE id = $1 OR slug = $2`,
-          [orderRecord.course_id, orderRecord.course_slug],
+      const DEFAULT_COMMUNITY_URL = 'https://zalo.me/g/gjztkodbxerccjgkgbn1';
+      try {
+        const communityRes = await this.db.query(
+          `SELECT value FROM settings WHERE key = 'community_group_url' LIMIT 1`,
         );
-        if (courseQueryResult.rows.length > 0 && courseQueryResult.rows[0].resource_link) {
-          resourceLink = buildOrderDownloadUrl(orderRecord.id);
-        }
-
-        const DEFAULT_COMMUNITY_URL = 'https://zolink.vn/cong-dong-tu-hoc-tieng-anh';
-        try {
-          const communityRes = await this.db.query(
-            `SELECT value FROM settings WHERE key = 'community_group_url' LIMIT 1`,
-          );
-          const rawUrl = String(communityRes.rows[0]?.value || '').trim();
-          const isLegacyPlaceholder =
-            !rawUrl ||
-            rawUrl === 'https://facebook.com/groups/' ||
-            rawUrl.includes('facebook.com/groups/tienganhtainha');
-          communityLink = isLegacyPlaceholder ? DEFAULT_COMMUNITY_URL : rawUrl;
-        } catch {
-          communityLink = DEFAULT_COMMUNITY_URL;
-        }
+        const rawUrl = String(communityRes.rows[0]?.value || '').trim();
+        const isLegacyPlaceholder =
+          !rawUrl ||
+          rawUrl === 'https://facebook.com/groups/' ||
+          rawUrl.includes('facebook.com/groups/tienganhtainha') ||
+          rawUrl.includes('zolink.vn/cong-dong-tu-hoc-tieng-anh');
+        communityLink = isLegacyPlaceholder ? DEFAULT_COMMUNITY_URL : rawUrl;
+      } catch {
+        communityLink = DEFAULT_COMMUNITY_URL;
       }
     }
 
@@ -424,14 +425,15 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         : 'COURSE';
 
     return {
-      orderId: orderRecord.id,
+      // Bảo mật N-01: Không trả orderId bí mật, số tiền, thời gian thanh toán hay email nếu truy vấn bằng mã công khai EN-xxxxxx
+      orderId: isAuthorizedOrderAccess ? orderRecord.id : undefined,
       orderCode: orderRecord.order_code,
       productType: resolvedProductType,
       productTitle: orderRecord.course_title || '',
       status: orderRecord.status,
-      amount: orderRecord.total_amount,
-      paidAt: orderRecord.paid_at,
-      customerEmail: maskEmail(orderRecord.customer_email),
+      amount: isAuthorizedOrderAccess ? orderRecord.total_amount : undefined,
+      paidAt: isAuthorizedOrderAccess ? orderRecord.paid_at : undefined,
+      customerEmail: isAuthorizedOrderAccess ? maskEmail(orderRecord.customer_email) : undefined,
       resourceLink,
       communityLink,
       // Bỏ customerName khỏi endpoint public để chống dò quét PII người mua

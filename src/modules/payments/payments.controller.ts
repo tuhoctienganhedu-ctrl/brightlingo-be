@@ -1,6 +1,7 @@
-import { Controller, Post, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Post, Body, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
 import { PaymentsService } from './payments.service';
 import { BankNotiWebhookDto } from './dto/banknoti-webhook.dto';
+import { AuthGuard } from '@/modules/auth/auth.guard';
 
 @Controller(['api/webhooks', 'webhooks'])
 export class PaymentsController {
@@ -13,14 +14,16 @@ export class PaymentsController {
     return this.paymentsService.handlePayOSWebhook(webhookPayload);
   }
 
-  // Đăng ký Webhook URL với PayOS (Tự động bù đuôi nếu thiếu)
+  // Đăng ký Webhook URL với PayOS (Chỉ Admin CMS mới được phép gọi)
+  @UseGuards(AuthGuard)
   @Post('payos/confirm')
   @HttpCode(HttpStatus.OK)
   async confirmPayOSWebhook(@Body('webhookUrl') webhookUrl: string) {
     return this.paymentsService.confirmWebhook(webhookUrl);
   }
 
-  // Chuyển đổi môi trường Webhook linh hoạt (local hoặc production)
+  // Chuyển đổi môi trường Webhook linh hoạt (Chỉ Admin CMS mới được phép gọi)
+  @UseGuards(AuthGuard)
   @Post('payos/switch-env')
   @HttpCode(HttpStatus.OK)
   async switchPayOSEnvironment(

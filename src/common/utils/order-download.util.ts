@@ -32,6 +32,8 @@ const CONTENT_TYPE_EXT_MAP: Record<string, string> = {
 };
 
 const STALE_LEGACY_BACKEND_URL = /^https?:\/\/brightlingo-be\.onrender\.com$/i;
+const STALE_LEGACY_FRONTEND_URL = /^https?:\/\/brightlingo-fe\.vercel\.app$/i;
+const DEFAULT_PROD_FRONTEND_URL = 'https://tuhoctienganh-edu.vercel.app';
 
 /**
  * Chuẩn hóa URL công khai của Backend API (hỗ trợ Local, Render và custom domain).
@@ -72,6 +74,42 @@ export function resolveBackendPublicUrl(configuredUrl?: string): string {
 export function buildOrderDownloadUrl(orderId: string, configuredUrl?: string): string {
   const baseUrl = resolveBackendPublicUrl(configuredUrl);
   return `${baseUrl}/api/orders/${encodeURIComponent(orderId)}/download`;
+}
+
+/**
+ * Chuẩn hóa URL công khai của Frontend (hỗ trợ Local, Vercel production và custom domain).
+ * Tự bỏ qua localhost/URL Vercel cũ ở production để đảm bảo link email luôn mở đúng trang nhận tài liệu.
+ */
+export function resolveFrontendPublicUrl(configuredUrl?: string): string {
+  const candidates = [process.env.FRONTEND_URL, configuredUrl];
+
+  for (const raw of candidates) {
+    const clean = (raw || '').trim().replace(/\/+$/, '');
+    if (
+      clean &&
+      !clean.includes('localhost') &&
+      !clean.includes('127.0.0.1') &&
+      !STALE_LEGACY_FRONTEND_URL.test(clean)
+    ) {
+      return clean;
+    }
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    return DEFAULT_PROD_FRONTEND_URL;
+  }
+
+  const localRaw = (process.env.FRONTEND_URL || configuredUrl || '').trim().replace(/\/+$/, '');
+  return localRaw || 'http://localhost:3000';
+}
+
+/**
+ * Tạo URL trang nhận tài liệu trên Frontend (/tai-lieu/:orderId) dùng trong Email.
+ * Giúp email sạch khỏi domain onrender.com và hiển thị màn hình chờ EngNest mượt khi Render đang sleep.
+ */
+export function buildOrderDeliveryPageUrl(orderId: string, configuredFrontendUrl?: string): string {
+  const baseUrl = resolveFrontendPublicUrl(configuredFrontendUrl);
+  return `${baseUrl}/tai-lieu/${encodeURIComponent(orderId)}`;
 }
 
 /**

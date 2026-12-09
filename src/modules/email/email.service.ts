@@ -2,7 +2,7 @@ import { Injectable, NotFoundException, BadRequestException, Logger } from '@nes
 import { DatabaseService } from '@/core/database';
 import { MailService } from '@/core/mail';
 import { ConfigService } from '@nestjs/config';
-import { buildOrderDownloadUrl, formatVND } from '@/common/utils';
+import { buildOrderDeliveryPageUrl, formatVND } from '@/common/utils';
 
 @Injectable()
 export class EmailService {
@@ -55,40 +55,40 @@ export class EmailService {
             <div style="display: inline-block; background-color: #0B6E6E; color: #ffffff; font-weight: bold; font-size: 20px; padding: 10px 20px; border-radius: 8px;">
               EngNest
             </div>
-            <h2 style="color: #0B6E6E; margin-top: 16px; margin-bottom: 8px;">Kích hoạt ${productTypeLabel} & Giao tài liệu thành công!</h2>
+            <h2 style="color: #0B6E6E; margin-top: 16px; margin-bottom: 8px;">Kích hoạt ${productTypeLabel} & Giao tài liệu thành công</h2>
             <p style="color: #64748b; font-size: 14px; margin: 0;">Cảm ơn bạn đã lựa chọn học cùng EngNest</p>
           </div>
 
           <p>Xin chào <strong>{{customer_name}}</strong>,</p>
-          <p>Hệ thống đã xác nhận thanh toán thành công cho đơn hàng <strong>#{{order_code}}</strong> với số tiền <strong>{{amount_paid}}đ</strong>.</p>
+          <p>Hệ thống đã xác nhận thanh toán thành công cho đơn hàng <strong>#{{order_code}}</strong> với số tiền <strong>{{amount_paid}}</strong>.</p>
 
           <div style="background-color: #F0FDF4; border-left: 4px solid #16A34A; padding: 16px; margin: 20px 0; border-radius: 6px;">
             <p style="margin: 0 0 6px 0; font-size: 13px; color: #15803D; font-weight: 600; text-transform: uppercase;">${productTypeLabel} của bạn:</p>
             <p style="margin: 0; font-size: 18px; font-weight: bold; color: #166534;">{{course_name}}</p>
           </div>
 
-          <p>Bạn có thể truy cập trọn bộ tài liệu, video bài giảng độc quyền và bài tập thực hành theo đường dẫn Google Drive bảo mật bên dưới:</p>
+          <p>Bạn có thể tải trọn bộ tài liệu, bài giảng và bài tập thực hành theo đường dẫn bảo mật bên dưới:</p>
 
-          <div style="text-align: center; margin: 32px 0;">
-            <a href="{{resource_link}}" style="background-color: #0B6E6E; color: #ffffff; padding: 16px 36px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 16px; display: inline-block; box-shadow: 0 4px 12px rgba(11, 110, 110, 0.25);">
-              👉 TẢI TÀI LIỆU & BÀI HỌC TRỌN ĐỜI
+          <div style="text-align: center; margin: 28px 0;">
+            <a href="{{resource_link}}" style="background-color: #0B6E6E; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 15px; display: inline-block;">
+              Tải tài liệu &amp; bài học trọn đời
             </a>
           </div>
 
           <div style="background-color: #FFF7ED; border: 1px solid #FDBA74; padding: 18px; margin: 20px 0; border-radius: 10px; text-align: center;">
-            <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: bold; color: #9A3412;">🤝 Tham gia Cộng đồng Tự học tiếng Anh</p>
+            <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: bold; color: #9A3412;">Tham gia Cộng đồng Tự học tiếng Anh</p>
             <p style="margin: 0 0 14px 0; font-size: 13px; color: #7C2D12;">Kết nối, thực hành mỗi ngày cùng tác giả và các học viên khác ngay sau khi nhận tài liệu.</p>
             <a href="{{community_link}}" style="background-color: #EA580C; color: #ffffff; padding: 12px 26px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
-              VÀO NHÓM CỘNG ĐỒNG NGAY
+              Vào nhóm cộng đồng
             </a>
-            <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412; word-break: break-all;">Link dự phòng: <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></p>
+            <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412;">Hoặc <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">nhấn vào đây để mở nhóm Zalo</a></p>
           </div>
 
           <div style="background-color: #F8FAFC; border: 1px dashed #CBD5E1; padding: 14px; border-radius: 8px; font-size: 13px; color: #64748b;">
-            <p style="margin: 0 0 6px 0; font-weight: 600; color: #475569;">💡 Lưu ý quan trọng:</p>
+            <p style="margin: 0 0 6px 0; font-weight: 600; color: #475569;">Lưu ý quan trọng:</p>
             <ul style="margin: 0; padding-left: 20px;">
-              <li>Bạn có thể tải về điện thoại, máy tính để học trọn đời không giới hạn thời gian.</li>
-              <li>Nếu nút trên không mở được, hãy copy đường dẫn dự phòng này vào trình duyệt: <br><strong style="color: #0B6E6E;">{{resource_link}}</strong></li>
+              <li>Bạn có thể tải về điện thoại hoặc máy tính để học trọn đời không giới hạn thời gian.</li>
+              <li>Nếu nút phía trên không hoạt động, bạn có thể <a href="{{resource_link}}" style="color: #0B6E6E; font-weight: 600;">nhấn vào đây để mở trang tải tài liệu trực tiếp</a>.</li>
             </ul>
           </div>
 
@@ -99,7 +99,7 @@ export class EmailService {
             <p style="margin: 0;">Hotline / Zalo: <strong>{{support_phone}}</strong> | Email: <strong>{{support_email}}</strong></p>
           </div>
         </div>`,
-        body_text: `Xin chào {{customer_name}},\n\nĐơn hàng #{{order_code}} ({{course_name}}) đã thanh toán thành công với số tiền {{amount_paid}}đ.\n\nTruy cập và tải tài liệu trọn đời tại: {{resource_link}}\n\nTham gia Cộng đồng Tự học tiếng Anh tại: {{community_link}}\n\nHotline hỗ trợ: {{support_phone}} | Email: {{support_email}}`,
+        body_text: `Xin chào {{customer_name}},\n\nĐơn hàng #{{order_code}} ({{course_name}}) đã thanh toán thành công với số tiền {{amount_paid}}.\n\nTruy cập và tải tài liệu trọn đời tại: {{resource_link}}\n\nTham gia Cộng đồng Tự học tiếng Anh tại: {{community_link}}\n\nHotline hỗ trợ: {{support_phone}} | Email: {{support_email}}`,
       };
     }
 
@@ -107,8 +107,8 @@ export class EmailService {
     const { supportEmail, supportPhone, siteName, communityLink } = await this.getBrandingSettings();
     const paymentTime = order.paid_at ? new Date(order.paid_at).toLocaleString('vi-VN') : new Date().toLocaleString('vi-VN');
     const amountPaid = formatVND(order.total_amount);
-    const configuredBackendUrl = this.configService.get<string>('app.publicUrl');
-    const resourceLink = buildOrderDownloadUrl(order.id, configuredBackendUrl);
+    const configuredFrontendUrl = this.configService.get<string>('app.frontendUrl');
+    const resourceLink = buildOrderDeliveryPageUrl(order.id, configuredFrontendUrl);
 
     const defaultProductTitle = isEbookOrder ? 'Ebook EngNest' : 'Khóa học EngNest';
     const replacements: Record<string, string> = {
@@ -142,6 +142,10 @@ export class EmailService {
       html = html.replaceAll(key, val);
       text = text.replaceAll(key, val);
     }
+
+    // Tránh lặp ký hiệu tiền tệ (vd "10.000 ₫đ") nếu template lưu trong DB vẫn ghi "{{amount_paid}}đ"
+    html = html.replace(/([₫đ])\s*đ\b/gi, '$1');
+    text = text.replace(/([₫đ])\s*đ\b/gi, '$1');
 
     // 4. Gửi email qua MailService (Resend)
     let emailStatus = 'SENT';
@@ -278,12 +282,12 @@ export class EmailService {
 
     const communityCardHtml = `
   <div style="background-color: #FFF7ED; border: 1px solid #FDBA74; padding: 18px; margin: 20px 0; border-radius: 10px; text-align: center;">
-    <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: bold; color: #9A3412;">🤝 Tham gia Cộng đồng Tự học tiếng Anh</p>
+    <p style="margin: 0 0 6px 0; font-size: 14px; font-weight: bold; color: #9A3412;">Tham gia Cộng đồng Tự học tiếng Anh</p>
     <p style="margin: 0 0 14px 0; font-size: 13px; color: #7C2D12;">Kết nối, thực hành mỗi ngày cùng tác giả và các học viên khác ngay sau khi thanh toán.</p>
     <a href="{{community_link}}" style="background-color: #EA580C; color: #ffffff; padding: 12px 26px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
-      VÀO NHÓM CỘNG ĐỒNG NGAY
+      Vào nhóm cộng đồng
     </a>
-    <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412; word-break: break-all;">Link dự phòng: <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></p>
+    <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412;">Hoặc <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">nhấn vào đây để mở nhóm Zalo</a></p>
   </div>`;
 
     const hrIdx = rawHtml.indexOf('<hr');
@@ -310,7 +314,7 @@ export class EmailService {
     let supportEmail = this.configService.get<string>('mail.supportEmail', 'hotro@engnest.vn');
     let supportPhone = this.configService.get<string>('mail.supportPhone', '1900 8989');
     let siteName = 'EngNest';
-    let communityLink = 'https://zolink.vn/cong-dong-tu-hoc-tieng-anh';
+    let communityLink = 'https://zalo.me/g/gjztkodbxerccjgkgbn1';
 
     try {
       const settingsRes = await this.db.query(
@@ -324,7 +328,8 @@ export class EmailService {
           row.key === 'community_group_url' &&
           row.value &&
           row.value !== 'https://facebook.com/groups/' &&
-          !String(row.value).includes('facebook.com/groups/tienganhtainha')
+          !String(row.value).includes('facebook.com/groups/tienganhtainha') &&
+          !String(row.value).includes('zolink.vn/cong-dong-tu-hoc-tieng-anh')
         ) {
           communityLink = String(row.value).trim();
         }
