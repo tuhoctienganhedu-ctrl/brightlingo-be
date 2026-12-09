@@ -319,6 +319,44 @@ export class SettingsService {
     private readonly auditService: AuditService,
   ) {}
 
+  private sanitizeRedirectsList(rules: Redirect301Item[]): Redirect301Item[] {
+    if (!Array.isArray(rules)) return [];
+    const norm = (p: string) => {
+      const clean = String(p || '').trim().replace(/\/+$/, '');
+      if (!clean) return '';
+      return clean.startsWith('/') ? clean : `/${clean}`;
+    };
+    const mapByFrom = new Map<string, Redirect301Item>();
+    for (const r of rules) {
+      if (!r) continue;
+      const from = norm(r.from);
+      const to = norm(r.to);
+      if (!from || !to || from === to) continue;
+      if (!mapByFrom.has(from)) {
+        mapByFrom.set(from, { ...r, from, to });
+      }
+    }
+    const clean: Redirect301Item[] = [];
+    for (const [from, rule] of mapByFrom.entries()) {
+      let target = rule.to;
+      const visited = new Set<string>([from]);
+      let isCycle = false;
+      for (let hop = 0; hop < 8; hop++) {
+        if (visited.has(target)) {
+          isCycle = true;
+          break;
+        }
+        const next = mapByFrom.get(target);
+        if (!next) break;
+        visited.add(target);
+        target = next.to;
+      }
+      if (isCycle || target === from) continue;
+      clean.push({ ...rule, from, to: target });
+    }
+    return clean;
+  }
+
   private parseJsonSafe<T>(raw: string | undefined, fallback: T): T {
     if (!raw) return fallback;
     try {
@@ -411,10 +449,11 @@ export class SettingsService {
       map.faqs_list !== undefined
         ? this.parseJsonSafe(map.faqs_list, DEFAULT_FAQ_LIST)
         : DEFAULT_FAQ_LIST;
-    const redirects301 = this.parseJsonSafe<Redirect301Item[]>(
+    const rawRedirects301 = this.parseJsonSafe<Redirect301Item[]>(
       map.redirects_301,
       DEFAULT_REDIRECTS_301,
     );
+    const redirects301 = this.sanitizeRedirectsList(rawRedirects301);
 
     const primaryDomain = map.primary_domain || 'https://engnest.vn';
     const defaultRobotsTxt = `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /thanh-toan\n\nSitemap: ${primaryDomain.replace(/\/$/, '')}/sitemap.xml`;

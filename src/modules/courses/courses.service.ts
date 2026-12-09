@@ -212,10 +212,118 @@ export class CoursesService implements OnModuleInit {
         UPDATE audit_logs SET actor_email = 'admin@engnest.vn' WHERE actor_email ILIKE '%brightlingo%'
       `);
 
-      // 6. Bảo toàn hoàn toàn giáo trình tùy chỉnh từ CMS (không tự động ghi đè VOA mẫu khi sections rỗng hoặc < 4 phần)
+      // 6. Dọn sạch vòng lặp hoặc rule cũ trùng slug đang hoạt động trong settings.redirects_301
+      await this.cleanupStaleRedirectRules();
+
+      // 7. Bảo toàn hoàn toàn giáo trình tùy chỉnh từ CMS (không tự động ghi đè VOA mẫu khi sections rỗng hoặc < 4 phần)
       this.logger.log('✅ Course data & branding cleanup completed successfully');
     } catch (err: any) {
       this.logger.warn(`⚠️ Course data cleanup notice: ${err?.message || err}`);
+    }
+  }
+
+  private normalizeRedirectPath(path: string): string {
+    const clean = String(path || '').trim().replace(/\/+$/, '');
+    if (!clean) return '';
+    return clean.startsWith('/') ? clean : `/${clean}`;
+  }
+
+  private extractSlugFromPath(path: string): string {
+    return this.normalizeRedirectPath(path)
+      .replace(/^\/(khoa-hoc|ebook|checkout)\//i, '')
+      .replace(/^\//, '')
+      .toLowerCase();
+  }
+
+  private sanitizeRedirectRules(
+    rules: any[],
+    activeSlugs: Set<string>,
+    activeFullPaths: Set<string>,
+  ): any[] {
+    if (!Array.isArray(rules)) return [];
+
+    const mapByFrom = new Map<string, any>();
+    for (const rule of rules) {
+      if (!rule || typeof rule !== 'object') continue;
+      const from = this.normalizeRedirectPath(rule.from);
+      const to = this.normalizeRedirectPath(rule.to);
+      if (!from || !to || from === to) continue;
+
+      // Tuyệt đối không redirect từ đường dẫn đang hoạt động thật của sản phẩm
+      if (activeFullPaths.has(from.toLowerCase())) continue;
+
+      const fromSlug = this.extractSlugFromPath(from);
+      const toSlug = this.extractSlugFromPath(to);
+      if (fromSlug && activeSlugs.has(fromSlug) && fromSlug !== toSlug) {
+        continue;
+      }
+
+      if (!mapByFrom.has(from)) {
+        mapByFrom.set(from, { ...rule, from, to });
+      }
+    }
+
+    const clean: any[] = [];
+    for (const [from, rule] of mapByFrom.entries()) {
+      let currentTarget = rule.to;
+      const visited = new Set<string>([from]);
+      let isCycle = false;
+
+      for (let hop = 0; hop < 8; hop++) {
+        if (visited.has(currentTarget)) {
+          isCycle = true;
+          break;
+        }
+        const nextRule = mapByFrom.get(currentTarget);
+        if (!nextRule) break;
+        visited.add(currentTarget);
+        currentTarget = nextRule.to;
+      }
+
+      if (isCycle || currentTarget === from) continue;
+      clean.push({ ...rule, from, to: currentTarget });
+    }
+
+    return clean;
+  }
+
+  private async loadActiveSlugSets(): Promise<{ activeSlugs: Set<string>; activeFullPaths: Set<string> }> {
+    const activeRes = await this.db.query(
+      `SELECT slug, COALESCE(product_type, 'COURSE') AS product_type
+       FROM courses
+       WHERE deleted_at IS NULL`,
+    );
+    const activeSlugs = new Set<string>();
+    const activeFullPaths = new Set<string>();
+    for (const row of activeRes.rows) {
+      const s = String(row.slug || '').trim().toLowerCase();
+      if (!s) continue;
+      const seg = String(row.product_type || 'COURSE').toUpperCase() === 'EBOOK' ? 'ebook' : 'khoa-hoc';
+      activeSlugs.add(s);
+      activeFullPaths.add(`/${seg}/${s}`);
+    }
+    return { activeSlugs, activeFullPaths };
+  }
+
+  private async cleanupStaleRedirectRules() {
+    try {
+      const redRes = await this.db.query(`SELECT value FROM settings WHERE key = 'redirects_301'`);
+      if (!redRes.rows[0]?.value) return;
+      const rawRules = JSON.parse(redRes.rows[0].value);
+      if (!Array.isArray(rawRules)) return;
+
+      const { activeSlugs, activeFullPaths } = await this.loadActiveSlugSets();
+      const cleaned = this.sanitizeRedirectRules(rawRules, activeSlugs, activeFullPaths);
+      const nextValue = JSON.stringify(cleaned);
+      if (nextValue !== JSON.stringify(rawRules)) {
+        await this.db.query(
+          `UPDATE settings SET value = $1, updated_at = NOW() WHERE key = 'redirects_301'`,
+          [nextValue],
+        );
+        this.logger.log(`✅ Cleaned cyclic/stale redirects_301 (${rawRules.length} -> ${cleaned.length})`);
+      }
+    } catch (err: any) {
+      this.logger.warn(`⚠️ redirects_301 cleanup skipped: ${err?.message || err}`);
     }
   }
 
@@ -584,7 +692,12 @@ export class CoursesService implements OnModuleInit {
 
   // Lấy chi tiết 1 Ebook / Khóa học theo id hoặc slug
   // BẢO MẬT: Public query tuyệt đối không JOIN bảng orders, không tính tổng doanh thu, không lấy resource_link / bank_info
-  async getBySlug(slug: string, isAdmin: boolean = false) {
+  async getBySlug(slug: string, isAdmin: boolean = false, visited: Set<string> = new Set()) {
+    const normalizedLookup = String(slug || '').trim().toLowerCase();
+    if (!normalizedLookup || visited.has(normalizedLookup) || visited.size > 5) {
+      throw new NotFoundException(`Không tìm thấy khóa học với ID/Slug: ${slug}`);
+    }
+    visited.add(normalizedLookup);
     const query = isAdmin
       ? `
         SELECT c.id, c.slug, COALESCE(c.product_type, 'COURSE') AS product_type,
@@ -635,9 +748,9 @@ export class CoursesService implements OnModuleInit {
               )
             : null;
           if (matched && matched.to) {
-            const targetSlug = matched.to.replace(/^\/(khoa-hoc|ebook)\//, '').replace(/^\//, '');
-            if (targetSlug && targetSlug !== slug) {
-              return this.getBySlug(targetSlug, isAdmin);
+            const targetSlug = matched.to.replace(/^\/(khoa-hoc|ebook)\//, '').replace(/^\//, '').trim();
+            if (targetSlug && targetSlug.toLowerCase() !== normalizedLookup && !visited.has(targetSlug.toLowerCase())) {
+              return this.getBySlug(targetSlug, isAdmin, visited);
             }
           }
         }
@@ -740,6 +853,12 @@ export class CoursesService implements OnModuleInit {
     if (checkDuplicate.rows.length > 0) {
       throw new BadRequestException(`Đường dẫn (slug) "${slug}" đã được sử dụng bởi khóa học khác.`);
     }
+
+    // Giải phóng slug nếu có bản ghi đã bị xóa mềm (soft-deleted) trước đó đang chiếm UNIQUE(slug)
+    await this.db.query(
+      `UPDATE courses SET slug = slug || '__deleted_' || id WHERE slug = $1 AND deleted_at IS NOT NULL`,
+      [slug],
+    );
 
     const productType = this.normalizeProductType(data.productType ?? data.product_type ?? 'EBOOK');
     const title = SecurityUtil.sanitizeText(
@@ -844,6 +963,8 @@ export class CoursesService implements OnModuleInit {
       },
     });
 
+    await this.cleanupStaleRedirectRules();
+
     return this.mapToDto(res.rows[0], true);
   }
 
@@ -878,6 +999,12 @@ export class CoursesService implements OnModuleInit {
       if (checkDuplicate.rows.length > 0) {
         throw new BadRequestException(`Đường dẫn (slug) "${slug}" đã được sử dụng bởi khóa học khác.`);
       }
+
+      // Giải phóng slug nếu có bản ghi đã bị xóa mềm (soft-deleted) trước đó đang chiếm UNIQUE(slug)
+      await this.db.query(
+        `UPDATE courses SET slug = slug || '__deleted_' || id WHERE slug = $1 AND id != $2 AND deleted_at IS NOT NULL`,
+        [slug, targetId],
+      );
     }
 
     const categoryId = SecurityUtil.sanitizeText(data.categoryId ?? data.category_id ?? current.category_id ?? 'communication');
@@ -1067,31 +1194,49 @@ export class CoursesService implements OnModuleInit {
       JSON.stringify(benefits), JSON.stringify(curriculum), isFeatured, targetId,
     ]);
 
-    // Tự động thêm chuyển hướng 301 nếu đổi slug
-    if (current.slug && slug && current.slug !== slug) {
+    // Tự động cập nhật chuyển hướng 301 an toàn nếu đổi slug hoặc đổi loại sản phẩm (Ebook <-> Khóa học)
+    // Đảm bảo không tạo vòng lặp vô hạn khi đổi A -> B rồi đổi ngược B -> A
+    const prevRouteSegment =
+      String(current.product_type || 'COURSE').toUpperCase() === 'EBOOK' ? 'ebook' : 'khoa-hoc';
+    const nextRouteSegment = productType === 'EBOOK' ? 'ebook' : 'khoa-hoc';
+    const fromPath = `/${prevRouteSegment}/${current.slug}`;
+    const toPath = `/${nextRouteSegment}/${slug}`;
+
+    if (current.slug && slug && fromPath !== toPath) {
       try {
         const redRes = await this.db.query(`SELECT value FROM settings WHERE key = 'redirects_301'`);
         let rules: any[] = [];
         if (redRes.rows[0]?.value) {
           rules = JSON.parse(redRes.rows[0].value);
         }
-        const prevRouteSegment =
-          String(current.product_type || 'COURSE').toUpperCase() === 'EBOOK' ? 'ebook' : 'khoa-hoc';
-        const nextRouteSegment = productType === 'EBOOK' ? 'ebook' : 'khoa-hoc';
-        const fromPath = `/${prevRouteSegment}/${current.slug}`;
-        const toPath = `/${nextRouteSegment}/${slug}`;
-        const filtered = Array.isArray(rules) ? rules.filter((r) => r.from !== fromPath) : [];
-        filtered.unshift({
+        const rawList = Array.isArray(rules) ? rules : [];
+        // Xóa rule cũ có `from` trùng đường dẫn cũ HOẶC trùng đường dẫn mới (phá vòng lặp B -> A sau khi đã có A -> B)
+        const nextRules = rawList
+          .filter((r) => {
+            const rf = this.normalizeRedirectPath(r?.from);
+            return rf !== fromPath && rf !== toPath;
+          })
+          .map((r) => {
+            // Thu gọn chuỗi: nếu rule cũ đang trỏ tới fromPath thì trỏ thẳng sang toPath
+            const rt = this.normalizeRedirectPath(r?.to);
+            return rt === fromPath ? { ...r, to: toPath } : r;
+          });
+
+        nextRules.unshift({
           id: `red-${Date.now()}`,
           from: fromPath,
           to: toPath,
           note: 'Tự tạo khi đổi slug',
         });
+
+        const { activeSlugs, activeFullPaths } = await this.loadActiveSlugSets();
+        const sanitized = this.sanitizeRedirectRules(nextRules, activeSlugs, activeFullPaths);
+
         await this.db.query(
           `INSERT INTO settings (group_name, key, value, updated_at)
            VALUES ('SEO', 'redirects_301', $1, NOW())
            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-          [JSON.stringify(filtered)],
+          [JSON.stringify(sanitized)],
         );
       } catch {
         // Ignore error
