@@ -115,14 +115,16 @@ export class EmailService implements OnModuleInit {
             <a href="{{community_link}}" style="background-color: #EA580C; color: #ffffff; padding: 12px 26px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
               Vào nhóm cộng đồng
             </a>
-            <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412;">Hoặc <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">nhấn vào đây để mở nhóm Zalo</a></p>
+            <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412; word-break: break-all;">Link dự phòng: <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></p>
           </div>
 
-          <div style="background-color: #F8FAFC; border: 1px dashed #CBD5E1; padding: 14px; border-radius: 8px; font-size: 13px; color: #64748b;">
-            <p style="margin: 0 0 6px 0; font-weight: 600; color: #475569;">Lưu ý quan trọng:</p>
+          <div style="background-color: #F8FAFC; border: 1px dashed #CBD5E1; padding: 14px; border-radius: 8px; font-size: 13px; color: #475569;">
+            <p style="margin: 0 0 6px 0; font-weight: 600; color: #334155;">Lưu ý quan trọng &amp; Link dự phòng:</p>
             <ul style="margin: 0; padding-left: 20px;">
-              <li>Bạn có thể tải về điện thoại hoặc máy tính để học trọn đời không giới hạn thời gian.</li>
-              <li>Nếu nút phía trên không hoạt động, bạn có thể <a href="{{resource_link}}" style="color: #0B6E6E; font-weight: 600;">nhấn vào đây để mở trang tải tài liệu trực tiếp</a>.</li>
+              <li style="margin-bottom: 6px;">Bạn có thể tải về điện thoại hoặc máy tính để học trọn đời không giới hạn thời gian.</li>
+              <li style="margin-bottom: 6px;">Nếu bạn thấy thư này trong mục <strong>Thư rác / Spam</strong> (hoặc không bấm được nút phía trên), vui lòng bấm <strong>“Không phải thư rác” (Report not spam)</strong> để chuyển thư về Hộp thư đến (Inbox), hoặc copy đường dẫn dự phòng bên dưới dán vào trình duyệt.</li>
+              <li style="margin-bottom: 4px; word-break: break-all;">Link tải tài liệu dự phòng: <br><a href="{{resource_link}}" style="color: #0B6E6E; font-weight: 600;">{{resource_link}}</a></li>
+              <li style="word-break: break-all;">Link nhóm cộng đồng dự phòng: <br><a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></li>
             </ul>
           </div>
 
@@ -133,7 +135,7 @@ export class EmailService implements OnModuleInit {
             <p style="margin: 0;">Hotline / Zalo: <strong>{{support_phone}}</strong> | Email: <strong>{{support_email}}</strong></p>
           </div>
         </div>`,
-        body_text: `Xin chào {{customer_name}},\n\nĐơn hàng #{{order_code}} ({{course_name}}) đã thanh toán thành công với số tiền {{amount_paid}}.\n\nTruy cập và tải tài liệu trọn đời tại: {{resource_link}}\n\nTham gia Cộng đồng Tự học tiếng Anh tại: {{community_link}}\n\nHotline hỗ trợ: {{support_phone}} | Email: {{support_email}}`,
+        body_text: `Xin chào {{customer_name}},\n\nĐơn hàng #{{order_code}} ({{course_name}}) đã thanh toán thành công với số tiền {{amount_paid}}.\n\nLink tải tài liệu trọn đời (dự phòng copy dán trình duyệt): {{resource_link}}\n\nTham gia Cộng đồng Tự học tiếng Anh tại: {{community_link}}\n\nLưu ý: Nếu email nằm trong mục Thư rác / Spam, vui lòng bấm "Không phải thư rác" (Report not spam) để chuyển về Hộp thư đến (Inbox) hoặc copy trực tiếp link dự phòng ở trên dán vào trình duyệt.\n\nHotline hỗ trợ: {{support_phone}} | Email: {{support_email}}`,
       };
     }
 
@@ -169,7 +171,9 @@ export class EmailService implements OnModuleInit {
 
     let subject = template.subject;
     let html = this.ensureCommunityBlockInHtml(template.body_html, communityLink);
+    html = this.ensureBackupLinksAndSpamNoticeInHtml(html);
     let text = this.ensureCommunityBlockInText(template.body_text || '', communityLink);
+    text = this.ensureSpamNoticeInText(text);
 
     for (const [key, val] of Object.entries(replacements)) {
       subject = subject.replaceAll(key, val);
@@ -329,7 +333,7 @@ export class EmailService implements OnModuleInit {
     <a href="{{community_link}}" style="background-color: #EA580C; color: #ffffff; padding: 12px 26px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
       Vào nhóm cộng đồng
     </a>
-    <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412;">Hoặc <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">nhấn vào đây để mở nhóm Zalo</a></p>
+    <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412; word-break: break-all;">Link dự phòng: <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></p>
   </div>`;
 
     const hrIdx = rawHtml.indexOf('<hr');
@@ -349,6 +353,37 @@ export class EmailService implements OnModuleInit {
       return rawText;
     }
     return `${rawText}\n\nTham gia Cộng đồng Tự học tiếng Anh tại: {{community_link}}`;
+  }
+
+  private ensureBackupLinksAndSpamNoticeInHtml(rawHtml: string): string {
+    if (!rawHtml) return rawHtml;
+    if (rawHtml.includes('Không phải thư rác')) {
+      return rawHtml;
+    }
+
+    const noticeCardHtml = `
+  <div style="background-color: #F8FAFC; border: 1px dashed #CBD5E1; padding: 14px; margin: 20px 0; border-radius: 8px; font-size: 13px; color: #475569;">
+    <p style="margin: 0 0 6px 0; font-weight: 600; color: #334155;">Lưu ý quan trọng &amp; Link dự phòng:</p>
+    <ul style="margin: 0; padding-left: 20px;">
+      <li style="margin-bottom: 6px;">Nếu email này nằm trong mục <strong>Thư rác / Spam</strong> (khiến nút bấm phía trên tạm thời không hoạt động), vui lòng bấm <strong>“Không phải thư rác” (Report not spam)</strong> để chuyển thư về Hộp thư đến (Inbox), hoặc copy đường dẫn dự phòng bên dưới dán vào trình duyệt.</li>
+      <li style="margin-bottom: 4px; word-break: break-all;">Link tải tài liệu dự phòng: <br><a href="{{resource_link}}" style="color: #0B6E6E; font-weight: 600;">{{resource_link}}</a></li>
+      <li style="word-break: break-all;">Link nhóm cộng đồng dự phòng: <br><a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></li>
+    </ul>
+  </div>`;
+
+    const hrIdx = rawHtml.indexOf('<hr');
+    if (hrIdx !== -1) {
+      return `${rawHtml.slice(0, hrIdx)}${noticeCardHtml}\n${rawHtml.slice(hrIdx)}`;
+    }
+    return `${rawHtml}\n${noticeCardHtml}`;
+  }
+
+  private ensureSpamNoticeInText(rawText: string): string {
+    if (!rawText) return rawText;
+    if (rawText.includes('Không phải thư rác')) {
+      return rawText;
+    }
+    return `${rawText}\n\nLink tải tài liệu dự phòng: {{resource_link}}\nLink nhóm cộng đồng dự phòng: {{community_link}}\nLưu ý: Nếu email nằm trong mục Thư rác / Spam, vui lòng bấm "Không phải thư rác" (Report not spam) để chuyển về Hộp thư đến (Inbox) hoặc copy trực tiếp link dự phòng ở trên dán vào trình duyệt.`;
   }
 
   // Thông tin thương hiệu/hỗ trợ lấy từ bảng settings (CMS), fallback về cấu hình môi trường.
@@ -414,7 +449,9 @@ export class EmailService implements OnModuleInit {
 
     let subject = `[TEST] ${tpl.subject}`;
     let html = this.ensureCommunityBlockInHtml(tpl.body_html, communityLink);
+    html = this.ensureBackupLinksAndSpamNoticeInHtml(html);
     let text = this.ensureCommunityBlockInText(tpl.body_text || '', communityLink);
+    text = this.ensureSpamNoticeInText(text);
     for (const [k, v] of Object.entries(replacements)) {
       subject = subject.replaceAll(k, v);
       html = html.replaceAll(k, v);
