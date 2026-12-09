@@ -1,11 +1,11 @@
-import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Logger, OnModuleInit } from '@nestjs/common';
 import { DatabaseService } from '@/core/database';
 import { MailService } from '@/core/mail';
 import { ConfigService } from '@nestjs/config';
 import { buildOrderDeliveryPageUrl, formatVND } from '@/common/utils';
 
 @Injectable()
-export class EmailService {
+export class EmailService implements OnModuleInit {
   private readonly logger = new Logger(EmailService.name);
 
   constructor(
@@ -13,6 +13,40 @@ export class EmailService {
     private readonly mail: MailService,
     private readonly configService: ConfigService,
   ) { }
+
+  // Tự động đồng bộ thương hiệu cũ BrightLingo -> EngNest trong bảng email_templates & settings khi khởi động
+  async onModuleInit() {
+    try {
+      await this.db.query(`
+        UPDATE email_templates
+        SET subject = REPLACE(REPLACE(subject, 'BrightLingo', 'EngNest'), 'BRIGHTLINGO', 'EngNest'),
+            body_html = REPLACE(REPLACE(REPLACE(REPLACE(body_html, 'support@brightlingo.vn', 'hotro@engnest.vn'), 'hotro@brightlingo.vn', 'hotro@engnest.vn'), 'BrightLingo', 'EngNest'), 'BRIGHTLINGO', 'EngNest'),
+            body_text = CASE
+              WHEN body_text IS NULL THEN NULL
+              ELSE REPLACE(REPLACE(REPLACE(REPLACE(body_text, 'support@brightlingo.vn', 'hotro@engnest.vn'), 'hotro@brightlingo.vn', 'hotro@engnest.vn'), 'BrightLingo', 'EngNest'), 'BRIGHTLINGO', 'EngNest')
+            END,
+            updated_at = NOW()
+        WHERE subject ILIKE '%BrightLingo%'
+           OR body_html ILIKE '%BrightLingo%'
+           OR COALESCE(body_text, '') ILIKE '%BrightLingo%'
+      `);
+
+      await this.db.query(`
+        UPDATE settings
+        SET value = 'EngNest', updated_at = NOW()
+        WHERE key = 'site_name' AND value ILIKE 'brightlingo'
+      `);
+    } catch (err: any) {
+      this.logger.warn(`⚠️ Email template brand sync notice: ${err?.message || err}`);
+    }
+  }
+
+  private normalizeLegacyBrandText(value: string): string {
+    if (!value) return value;
+    return value
+      .replace(/(?:support|hotro)@brightlingo\.vn/gi, 'hotro@engnest.vn')
+      .replace(/Bright\s*Lingo(?![-.a-z0-9])/gi, 'EngNest');
+  }
 
   // Gửi email tài liệu tự động sau khi Paid (BR-05) hoặc Resend từ CMS (BR-06)
   async sendDeliveryEmail(orderId: string, isResend = false, adminId?: number, adminName?: string) {
@@ -147,6 +181,14 @@ export class EmailService {
     html = html.replace(/([₫đ])\s*đ\b/gi, '$1');
     text = text.replace(/([₫đ])\s*đ\b/gi, '$1');
 
+    // Chuẩn hóa thương hiệu cũ BrightLingo -> EngNest & ngữ cảnh Ebook trong tiêu đề
+    subject = this.normalizeLegacyBrandText(subject);
+    if (isEbookOrder) {
+      subject = subject.replace(/Kích hoạt thành công khóa học\s*:/i, 'Kích hoạt thành công Ebook:');
+    }
+    html = this.normalizeLegacyBrandText(html);
+    text = this.normalizeLegacyBrandText(text);
+
     // 4. Gửi email qua MailService (Resend)
     let emailStatus = 'SENT';
     let providerMsgId = null;
@@ -224,9 +266,9 @@ export class EmailService {
       title: row.name,
       code: row.code,
       template_key: row.code,
-      subject: row.subject,
-      body_html: row.body_html,
-      body_text: row.body_text || '',
+      subject: this.normalizeLegacyBrandText(row.subject),
+      body_html: this.normalizeLegacyBrandText(row.body_html),
+      body_text: this.normalizeLegacyBrandText(row.body_text || ''),
       is_active: Boolean(row.is_active),
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -323,7 +365,9 @@ export class EmailService {
       for (const row of settingsRes.rows) {
         if (row.key === 'support_phone' && row.value) supportPhone = row.value;
         if (row.key === 'support_email' && row.value) supportEmail = row.value;
-        if (row.key === 'site_name' && row.value) siteName = row.value;
+        if (row.key === 'site_name' && row.value) {
+          siteName = this.normalizeLegacyBrandText(String(row.value).trim());
+        }
         if (
           row.key === 'community_group_url' &&
           row.value &&
@@ -376,6 +420,9 @@ export class EmailService {
       html = html.replaceAll(k, v);
       text = text.replaceAll(k, v);
     }
+    subject = this.normalizeLegacyBrandText(subject);
+    html = this.normalizeLegacyBrandText(html).replace(/([₫đ])\s*đ\b/gi, '$1');
+    text = this.normalizeLegacyBrandText(text).replace(/([₫đ])\s*đ\b/gi, '$1');
 
     await this.mail.sendMail({
       to: targetEmail,
