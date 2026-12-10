@@ -115,7 +115,6 @@ export class EmailService implements OnModuleInit {
             <a href="{{community_link}}" style="background-color: #EA580C; color: #ffffff; padding: 12px 26px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
               Vào nhóm cộng đồng
             </a>
-            <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412; word-break: break-all;">Link dự phòng: <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></p>
           </div>
 
           <div style="background-color: #F8FAFC; border: 1px dashed #CBD5E1; padding: 14px; border-radius: 8px; font-size: 13px; color: #475569;">
@@ -173,7 +172,8 @@ export class EmailService implements OnModuleInit {
     };
 
     let subject = template.subject;
-    let html = this.ensureCommunityBlockInHtml(template.body_html, communityLink);
+    let html = this.stripInlineButtonBackupLinks(template.body_html);
+    html = this.ensureCommunityBlockInHtml(html, communityLink);
     html = this.ensureBackupLinksAndSpamNoticeInHtml(html);
     let text = this.ensureCommunityBlockInText(template.body_text || '', communityLink);
     text = this.ensureSpamNoticeInText(text);
@@ -319,6 +319,14 @@ export class EmailService implements OnModuleInit {
     return this.mapTemplateRow(res.rows[0]);
   }
 
+  // Loại bỏ các dòng link dự phòng nằm ngay dưới nút bấm (chỉ giữ duy nhất khối Lưu ý & Link dự phòng ở phía dưới)
+  private stripInlineButtonBackupLinks(rawHtml: string): string {
+    if (!rawHtml) return rawHtml;
+    return rawHtml
+      .replace(/<p[^>]*>\s*\(?\s*Hoặc copy link trực tiếp vào trình duyệt:[\s\S]*?<\/p>/gi, '')
+      .replace(/<p[^>]*>\s*Link dự phòng:\s*<a[^>]*>(?:\{\{community_link\}\}|\{link_cong_dong\}|https?:\/\/[^<]+)<\/a>\s*<\/p>/gi, '');
+  }
+
   private ensureCommunityBlockInHtml(rawHtml: string, communityLink: string): string {
     if (!rawHtml) return rawHtml;
     if (
@@ -336,7 +344,6 @@ export class EmailService implements OnModuleInit {
     <a href="{{community_link}}" style="background-color: #EA580C; color: #ffffff; padding: 12px 26px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
       Vào nhóm cộng đồng
     </a>
-    <p style="margin: 10px 0 0 0; font-size: 12px; color: #9A3412; word-break: break-all;">Link dự phòng: <a href="{{community_link}}" style="color: #9A3412; font-weight: 600;">{{community_link}}</a></p>
   </div>`;
 
     const hrIdx = rawHtml.indexOf('<hr');
@@ -461,7 +468,8 @@ export class EmailService implements OnModuleInit {
     };
 
     let subject = `[TEST] ${tpl.subject}`;
-    let html = this.ensureCommunityBlockInHtml(tpl.body_html, communityLink);
+    let html = this.stripInlineButtonBackupLinks(tpl.body_html);
+    html = this.ensureCommunityBlockInHtml(html, communityLink);
     html = this.ensureBackupLinksAndSpamNoticeInHtml(html);
     let text = this.ensureCommunityBlockInText(tpl.body_text || '', communityLink);
     text = this.ensureSpamNoticeInText(text);
