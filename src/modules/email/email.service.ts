@@ -131,7 +131,7 @@ export class EmailService implements OnModuleInit {
 
           <div style="font-size: 13px; color: #64748b; line-height: 1.5;">
             <p style="margin: 0 0 4px 0;"><strong>Cần hỗ trợ kỹ thuật hoặc tài liệu?</strong></p>
-            <p style="margin: 0;">Hotline / Zalo: <strong>{{support_phone}}</strong> | Email: <strong>{{support_email}}</strong></p>
+            <p style="margin: 0;">Hotline / Zalo: <a href="{{support_zalo_url}}" style="color: #0B6E6E; font-weight: bold; text-decoration: none;">{{support_phone}}</a> | Email: <a href="mailto:{{support_email}}" style="color: #0B6E6E; font-weight: bold;">{{support_email}}</a></p>
           </div>
         </div>`,
         body_text: `Xin chào {{customer_name}},\n\nĐơn hàng #{{order_code}} ({{course_name}}) đã thanh toán thành công với số tiền {{amount_paid}}.\n\nLink tải tài liệu trọn đời: {{resource_link}}\nLink tải tài liệu dự phòng (copy dán trình duyệt): {{backup_resource_link}}\n\nTham gia Cộng đồng Tự học tiếng Anh tại: {{community_link}}\n\nLưu ý: Nếu email nằm trong mục Thư rác / Spam, vui lòng bấm "Không phải thư rác" (Report not spam) để chuyển về Hộp thư đến (Inbox) hoặc copy trực tiếp link dự phòng ở trên dán vào trình duyệt.\n\nHotline hỗ trợ: {{support_phone}} | Email: {{support_email}}`,
@@ -139,7 +139,7 @@ export class EmailService implements OnModuleInit {
     }
 
     // 3. Render các placeholder theo tài liệu BA Mục 9.3
-    const { supportEmail, supportPhone, siteName, communityLink } = await this.getBrandingSettings();
+    const { supportEmail, supportPhone, supportZaloUrl, siteName, communityLink } = await this.getBrandingSettings();
     const paymentTime = order.paid_at ? new Date(order.paid_at).toLocaleString('vi-VN') : new Date().toLocaleString('vi-VN');
     const amountPaid = formatVND(order.total_amount);
     const configuredFrontendUrl = this.configService.get<string>('app.frontendUrl');
@@ -168,6 +168,7 @@ export class EmailService implements OnModuleInit {
       '{link_cong_dong}': communityLink,
       '{{support_email}}': supportEmail,
       '{{support_phone}}': supportPhone,
+      '{{support_zalo_url}}': supportZaloUrl,
       '{{site_name}}': siteName,
     };
 
@@ -408,34 +409,46 @@ export class EmailService implements OnModuleInit {
   private async getBrandingSettings() {
     let supportEmail = this.configService.get<string>('mail.supportEmail', 'hotro@engnest.vn');
     let supportPhone = this.configService.get<string>('mail.supportPhone', '1900 8989');
+    let supportZaloUrl = '';
     let siteName = 'EngNest';
     let communityLink = 'https://zalo.me/g/gjztkodbxerccjgkgbn1';
 
     try {
       const settingsRes = await this.db.query(
-        `SELECT key, value FROM settings WHERE key IN ('support_phone', 'support_email', 'site_name', 'community_group_url')`,
+        `SELECT key, value FROM settings WHERE key IN ('hotline', 'support_phone', 'support_email', 'zalo_url', 'site_name', 'community_group_url')`,
       );
+      const map: Record<string, string> = {};
       for (const row of settingsRes.rows) {
-        if (row.key === 'support_phone' && row.value) supportPhone = row.value;
-        if (row.key === 'support_email' && row.value) supportEmail = row.value;
-        if (row.key === 'site_name' && row.value) {
-          siteName = this.normalizeLegacyBrandText(String(row.value).trim());
-        }
-        if (
-          row.key === 'community_group_url' &&
-          row.value &&
-          row.value !== 'https://facebook.com/groups/' &&
-          !String(row.value).includes('facebook.com/groups/tienganhtainha') &&
-          !String(row.value).includes('zolink.vn/cong-dong-tu-hoc-tieng-anh')
-        ) {
-          communityLink = String(row.value).trim();
-        }
+        if (row.value) map[row.key] = String(row.value).trim();
+      }
+      if (map.hotline || map.support_phone) {
+        supportPhone = map.hotline || map.support_phone;
+      }
+      if (map.support_email) supportEmail = map.support_email;
+      if (map.site_name) {
+        siteName = this.normalizeLegacyBrandText(map.site_name);
+      }
+      if (map.zalo_url && map.zalo_url !== 'https://zalo.me/' && map.zalo_url !== 'https://zalo.me') {
+        supportZaloUrl = map.zalo_url;
+      }
+      if (
+        map.community_group_url &&
+        map.community_group_url !== 'https://facebook.com/groups/' &&
+        !map.community_group_url.includes('facebook.com/groups/tienganhtainha') &&
+        !map.community_group_url.includes('zolink.vn/cong-dong-tu-hoc-tieng-anh')
+      ) {
+        communityLink = map.community_group_url;
       }
     } catch {
       // Fallback to defaults
     }
 
-    return { supportEmail, supportPhone, siteName, communityLink };
+    if (!supportZaloUrl) {
+      const digits = supportPhone.replace(/\D/g, '');
+      supportZaloUrl = digits.length >= 9 ? `https://zalo.me/${digits}` : `tel:${digits || supportPhone}`;
+    }
+
+    return { supportEmail, supportPhone, supportZaloUrl, siteName, communityLink };
   }
 
   async sendTestEmail(id: string, targetEmail: string) {
@@ -443,7 +456,7 @@ export class EmailService implements OnModuleInit {
       throw new BadRequestException('Vui lòng nhập địa chỉ email nhận thử nghiệm');
     }
     const tpl = await this.getTemplateById(id);
-    const { supportEmail, supportPhone, siteName, communityLink } = await this.getBrandingSettings();
+    const { supportEmail, supportPhone, supportZaloUrl, siteName, communityLink } = await this.getBrandingSettings();
     const replacements: Record<string, string> = {
       '{{customer_name}}': 'Học viên Thử Nghiệm',
       '{ho_ten}': 'Học viên Thử Nghiệm',
@@ -464,6 +477,7 @@ export class EmailService implements OnModuleInit {
       '{link_cong_dong}': communityLink,
       '{{support_email}}': supportEmail,
       '{{support_phone}}': supportPhone,
+      '{{support_zalo_url}}': supportZaloUrl,
       '{{site_name}}': siteName,
     };
 

@@ -424,6 +424,31 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         ? 'EBOOK'
         : 'COURSE';
 
+    // Lấy thông tin hỗ trợ công khai động từ CMS (hotline/Zalo/email) để đồng bộ màn hình nhận tài liệu
+    let supportPhone = '';
+    let supportEmail = '';
+    let zaloUrl = '';
+    try {
+      const supportRes = await this.db.query(
+        `SELECT key, value FROM settings WHERE key IN ('hotline', 'support_phone', 'support_email', 'zalo_url')`,
+      );
+      const supportMap: Record<string, string> = {};
+      for (const row of supportRes.rows) {
+        if (row.value) supportMap[row.key] = String(row.value).trim();
+      }
+      supportPhone = supportMap.hotline || supportMap.support_phone || '';
+      supportEmail = supportMap.support_email || '';
+      const rawZalo = supportMap.zalo_url || '';
+      if (rawZalo && rawZalo !== 'https://zalo.me/' && rawZalo !== 'https://zalo.me') {
+        zaloUrl = rawZalo;
+      } else {
+        const digits = supportPhone.replace(/\D/g, '');
+        if (digits.length >= 9) zaloUrl = `https://zalo.me/${digits}`;
+      }
+    } catch {
+      // Bỏ qua nếu bảng settings chưa sẵn sàng
+    }
+
     return {
       // Bảo mật N-01: Không trả orderId bí mật, số tiền, thời gian thanh toán hay email nếu truy vấn bằng mã công khai EN-xxxxxx
       orderId: isAuthorizedOrderAccess ? orderRecord.id : undefined,
@@ -436,6 +461,9 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       customerEmail: isAuthorizedOrderAccess ? maskEmail(orderRecord.customer_email) : undefined,
       resourceLink,
       communityLink,
+      supportPhone: supportPhone || undefined,
+      supportEmail: supportEmail || undefined,
+      zaloUrl: zaloUrl || undefined,
       // Bỏ customerName khỏi endpoint public để chống dò quét PII người mua
       message:
         orderRecord.status === 'PAID'
