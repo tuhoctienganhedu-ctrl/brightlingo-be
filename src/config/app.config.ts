@@ -7,6 +7,9 @@ export const appConfig = registerAs('app', () => ({
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
   publicUrl: process.env.PUBLIC_URL || process.env.BACKEND_URL || 'http://localhost:4000',
   corsOrigins: process.env.CORS_ORIGINS?.split(',') || [
+    'https://www.tienganhtainha.com',
+    'https://tienganhtainha.com',
+    'https://admin.tienganhtainha.com',
     'http://localhost:3000',
     'http://127.0.0.1:3000',
     'http://localhost:3001',

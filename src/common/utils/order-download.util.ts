@@ -32,8 +32,9 @@ const CONTENT_TYPE_EXT_MAP: Record<string, string> = {
 };
 
 const STALE_LEGACY_BACKEND_URL = /^https?:\/\/brightlingo-be\.onrender\.com$/i;
-const STALE_LEGACY_FRONTEND_URL = /^https?:\/\/brightlingo-fe\.vercel\.app$/i;
-const DEFAULT_PROD_FRONTEND_URL = 'https://tuhoctienganh-edu.vercel.app';
+const STALE_LEGACY_FRONTEND_URL =
+  /^https?:\/\/(?:www\.)?(?:engnest\.vn|brightlingo-fe(?:-[a-z0-9-]+)?\.vercel\.app|tuhoctienganh-edu\.vercel\.app)$/i;
+const DEFAULT_PROD_FRONTEND_URL = 'https://www.tienganhtainha.com';
 
 /**
  * Chuẩn hóa URL công khai của Backend API (hỗ trợ Local, Render và custom domain).

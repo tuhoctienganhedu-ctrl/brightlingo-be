@@ -455,8 +455,27 @@ export class SettingsService {
     );
     const redirects301 = this.sanitizeRedirectsList(rawRedirects301);
 
-    const primaryDomain = map.primary_domain || 'https://engnest.vn';
-    const defaultRobotsTxt = `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /thanh-toan\n\nSitemap: ${primaryDomain.replace(/\/$/, '')}/sitemap.xml`;
+    const rawPrimaryDomain = (map.primary_domain || '').trim().replace(/\/+$/, '');
+    const isLegacyDomain =
+      !rawPrimaryDomain ||
+      /^https?:\/\/(?:www\.)?(?:engnest\.vn|brightlingo-fe(?:-[a-z0-9-]+)?\.vercel\.app|tuhoctienganh-edu\.vercel\.app)$/i.test(
+        rawPrimaryDomain,
+      );
+    const primaryDomain = isLegacyDomain
+      ? 'https://www.tienganhtainha.com'
+      : rawPrimaryDomain;
+
+    const rawSupportEmail = (map.support_email || '').trim();
+    const supportEmail =
+      !rawSupportEmail ||
+      /^(?:hotro|support)@(?:engnest|brightlingo)\.vn$/i.test(rawSupportEmail)
+        ? 'tuhoctienganh.edu@gmail.com'
+        : rawSupportEmail;
+
+    const defaultRobotsTxt = `User-agent: *\nAllow: /\nDisallow: /checkout/\nDisallow: /tai-lieu/\nDisallow: /api/\n\nSitemap: ${primaryDomain}/sitemap.xml`;
+    const resolvedRobotsTxt = map.robots_txt
+      ? map.robots_txt.replace(/https?:\/\/(?:www\.)?engnest\.vn/gi, primaryDomain)
+      : defaultRobotsTxt;
 
     // Làm sạch placeholder giả lập xxxxxxxx để không in ra thẻ meta vô nghĩa (Task H4)
     const cleanGoogleVerification =
@@ -468,7 +487,7 @@ export class SettingsService {
       // 1. Branding & Liên hệ
       site_name: map.site_name || 'EngNest',
       hotline: map.hotline || map.support_phone || '1900 8989',
-      support_email: map.support_email || 'hotro@engnest.vn',
+      support_email: supportEmail,
       working_hours: map.working_hours || '8:00–21:00 hằng ngày',
       email_sender_name: map.email_sender_name || 'EngNest Support',
       email_sender_address: map.email_sender_address || 'hotro@engnest.vn',
@@ -508,14 +527,14 @@ export class SettingsService {
       og_image: map.og_image || '',
       favicon: map.favicon || '/logo-tab-1.png',
       google_site_verification: cleanGoogleVerification,
-      google_analytics_id: map.google_analytics_id || '',
+      google_analytics_id: map.google_analytics_id || 'G-07V9Q74N45',
       gtm_id: map.gtm_id || '',
       facebook_pixel_id: map.facebook_pixel_id || '',
       send_purchase_event: this.parseBool(map.send_purchase_event, true),
-      robots_txt: map.robots_txt || defaultRobotsTxt,
+      robots_txt: resolvedRobotsTxt,
       noindex: this.parseBool(map.noindex, false),
       primary_domain: primaryDomain,
-      www_redirect: map.www_redirect || 'non-www',
+      www_redirect: map.www_redirect || 'www',
       redirects_301: redirects301,
       schema_organization: this.parseBool(map.schema_organization, true),
       schema_course: this.parseBool(map.schema_course, true),
@@ -525,7 +544,7 @@ export class SettingsService {
 
       // 5. Sitemap & SEO Health Diagnostics
       sitemap_last_generated: map.sitemap_last_generated || '09:12 hôm nay',
-      sitemap_url_count: publishedCoursesCount + 6, // Trang chủ + Khóa học + 4 trang chính sách + các khóa học
+      sitemap_url_count: publishedCoursesCount + 7, // Trang chủ + Ebook & Khóa học + 5 trang chính sách + các sản phẩm PUBLISHED
       missing_seo_image_count: missingSeoImageCount,
     };
   }
@@ -541,7 +560,7 @@ export class SettingsService {
       support_email: all.support_email,
       working_hours: all.working_hours,
       faqs_list: all.faqs_list,
-      zalo_url: all.zalo_url,
+      zalo_url: '',
       fanpage_url: all.fanpage_url,
       // Bảo mật: Không trả link cộng đồng học viên qua Public Settings (chỉ trả sau khi đơn hàng PAID)
       community_group_url: '',
@@ -549,7 +568,7 @@ export class SettingsService {
       community_members: all.community_members,
       youtube_tiktok_url: all.youtube_tiktok_url,
       company_name: all.company_name,
-      tax_id: all.tax_id,
+      tax_id: '',
       company_address: all.company_address,
       meta_title: all.meta_title,
       meta_description: all.meta_description,
@@ -690,18 +709,17 @@ export class SettingsService {
     await this.updateSettings({ sitemap_last_generated: timeLabel });
 
     const all = await this.getAllSettings();
-    const domain = (all.primary_domain || 'https://engnest.vn').replace(/\/$/, '');
+    const domain = (all.primary_domain || 'https://www.tienganhtainha.com').replace(/\/$/, '');
 
     const coursesRes = await this.db.query(
-      `SELECT slug, updated_at FROM courses WHERE deleted_at IS NULL AND UPPER(status) = 'PUBLISHED' ORDER BY id ASC`,
+      `SELECT slug, product_type, updated_at FROM courses WHERE deleted_at IS NULL AND UPPER(status) = 'PUBLISHED' ORDER BY id ASC`,
     );
 
     const staticPaths = [
       '/',
-      '/khoa-hoc',
-      '/loi-ich',
-      '/danh-gia',
+      '/ebook-khoa-hoc',
       '/chinh-sach-thanh-toan',
+      '/chinh-sach-hoan-tien',
       '/giao-tai-lieu-so',
       '/chinh-sach-bao-mat',
       '/dieu-khoan-su-dung',
@@ -711,15 +729,19 @@ export class SettingsService {
       ...staticPaths.map((p) => ({
         loc: `${domain}${p}`,
         lastmod: now.toISOString().slice(0, 10),
-        priority: p === '/' ? '1.0' : '0.8',
+        priority: p === '/' ? '1.0' : p === '/ebook-khoa-hoc' ? '0.9' : '0.5',
       })),
-      ...coursesRes.rows.map((c) => ({
-        loc: `${domain}/khoa-hoc/${c.slug}`,
-        lastmod: c.updated_at
-          ? new Date(c.updated_at).toISOString().slice(0, 10)
-          : now.toISOString().slice(0, 10),
-        priority: '0.9',
-      })),
+      ...coursesRes.rows.map((c) => {
+        const isEbook = String(c.product_type || '').trim().toUpperCase() === 'EBOOK';
+        const prefix = isEbook ? '/ebook/' : '/khoa-hoc/';
+        return {
+          loc: `${domain}${prefix}${c.slug}`,
+          lastmod: c.updated_at
+            ? new Date(c.updated_at).toISOString().slice(0, 10)
+            : now.toISOString().slice(0, 10),
+          priority: '0.9',
+        };
+      }),
     ];
 
     const xmlLines = [
