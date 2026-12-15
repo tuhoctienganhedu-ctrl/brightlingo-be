@@ -497,8 +497,8 @@ export class SettingsService {
       policies_content: this.parseJsonSafe(map.policies_content, {}),
 
       // 2. Liên kết, mạng xã hội & cộng đồng (community_group_url là link kín chỉ mở sau thanh toán)
-      zalo_url: map.zalo_url || 'https://zalo.me/0989898989',
-      fanpage_url: map.fanpage_url || 'https://facebook.com/engnest.vn',
+      zalo_url: map.zalo_url ?? '',
+      fanpage_url: map.fanpage_url ?? '',
       community_group_url:
         map.community_group_url &&
         !map.community_group_url.includes('facebook.com/groups/tienganhtainha') &&
@@ -507,10 +507,10 @@ export class SettingsService {
           : 'https://zalo.me/g/gjztkodbxerccjgkgbn1',
       community_group_name: map.community_group_name || 'Cộng đồng Tự học tiếng Anh',
       community_members: map.community_members || '12.000+',
-      youtube_tiktok_url: map.youtube_tiktok_url || '',
-      company_name: map.company_name || 'Engnest Education',
-      tax_id: map.tax_id || '0109876543',
-      company_address: map.company_address || 'Cầu Giấy, Hà Nội',
+      youtube_tiktok_url: map.youtube_tiktok_url ?? '',
+      company_name: map.company_name ?? '',
+      tax_id: map.tax_id ?? '',
+      company_address: map.company_address ?? '',
 
       // 3. Giao diện & Banner
       homepage_sections: homepageSections,
@@ -567,9 +567,9 @@ export class SettingsService {
       community_group_name: all.community_group_name,
       community_members: all.community_members,
       youtube_tiktok_url: all.youtube_tiktok_url,
-      company_name: all.company_name,
+      company_name: '',
       tax_id: '',
-      company_address: all.company_address,
+      company_address: '',
       meta_title: all.meta_title,
       meta_description: all.meta_description,
       og_image: all.og_image,
