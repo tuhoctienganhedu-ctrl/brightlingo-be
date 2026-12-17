@@ -47,6 +47,7 @@ export const RESERVED_COURSE_SLUGS = new Set([
 
 @Injectable()
 export class CoursesService implements OnModuleInit {
+  private static readonly DEFAULT_PROMO_LABEL = 'Ưu đãi ra mắt:';
   private readonly logger = new Logger(CoursesService.name);
 
   constructor(
@@ -58,6 +59,7 @@ export class CoursesService implements OnModuleInit {
     await this.ensureCategoriesVisibilityColumn();
     await this.ensureCategoriesScopeColumn();
     await this.ensureProductTypeColumn();
+    await this.ensurePromoLabelColumn();
     await this.cleanupCourseData();
   }
 
@@ -95,6 +97,26 @@ export class CoursesService implements OnModuleInit {
     } catch (error) {
       this.logger.warn(
         `Không thể tự động kiểm tra cột product_type trên bảng courses: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  private normalizePromoLabelInput(raw: unknown): string | null {
+    if (raw === null || raw === undefined) return null;
+    const cleaned = SecurityUtil.sanitizeText(String(raw)).trim().slice(0, 120);
+    return cleaned || null;
+  }
+
+  private async ensurePromoLabelColumn() {
+    try {
+      await this.db.query(
+        `ALTER TABLE courses ADD COLUMN IF NOT EXISTS promo_label VARCHAR(120)`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Không thể tự động kiểm tra cột promo_label trên bảng courses: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
@@ -703,7 +725,7 @@ export class CoursesService implements OnModuleInit {
         SELECT c.id, c.slug, COALESCE(c.product_type, 'COURSE') AS product_type,
                c.category_id, c.category_name, c.tag_badge, c.type_badge, c.title,
                c.rating, c.reviews_count, c.students_count, c.last_updated,
-               c.price, c.original_price, c.discount_percent, c.image,
+               c.price, c.original_price, c.discount_percent, c.promo_label, c.image,
                c.video_demo_title, c.video_demo_duration, c.video_demo_subtitle, c.video_url,
                c.benefits, c.curriculum, c.bank_info, c.views_count, c.is_featured, c.status,
                c.resource_link, c.seo_title, c.seo_description, c.og_image,
@@ -719,7 +741,7 @@ export class CoursesService implements OnModuleInit {
         SELECT c.id, c.slug, COALESCE(c.product_type, 'COURSE') AS product_type,
                c.category_id, c.category_name, c.tag_badge, c.type_badge, c.title,
                c.rating, c.reviews_count, c.students_count, c.last_updated,
-               c.price, c.original_price, c.discount_percent, c.image,
+               c.price, c.original_price, c.discount_percent, c.promo_label, c.image,
                c.video_demo_title, c.video_demo_duration, c.video_demo_subtitle, c.video_url,
                c.benefits, c.curriculum, c.is_featured, c.status,
                c.seo_title, c.seo_description, c.og_image
@@ -773,7 +795,7 @@ export class CoursesService implements OnModuleInit {
         SELECT c.id, c.slug, COALESCE(c.product_type, 'COURSE') AS product_type,
                c.category_id, c.category_name, c.tag_badge, c.type_badge, c.title,
                c.rating, c.reviews_count, c.students_count, c.last_updated,
-               c.price, c.original_price, c.discount_percent, c.image,
+               c.price, c.original_price, c.discount_percent, c.promo_label, c.image,
                c.video_demo_title, c.video_demo_duration, c.video_demo_subtitle, c.video_url,
                c.benefits, c.curriculum, c.bank_info, c.views_count, c.is_featured, c.status,
                c.resource_link, c.seo_title, c.seo_description, c.og_image,
@@ -788,7 +810,7 @@ export class CoursesService implements OnModuleInit {
         SELECT c.id, c.slug, COALESCE(c.product_type, 'COURSE') AS product_type,
                c.category_id, c.category_name, c.tag_badge, c.type_badge, c.title,
                c.rating, c.reviews_count, c.students_count, c.last_updated,
-               c.price, c.original_price, c.discount_percent, c.image,
+               c.price, c.original_price, c.discount_percent, c.promo_label, c.image,
                c.video_demo_title, c.video_demo_duration, c.video_demo_subtitle, c.video_url,
                c.benefits, c.curriculum, c.is_featured, c.status,
                c.seo_title, c.seo_description, c.og_image
@@ -878,6 +900,7 @@ export class CoursesService implements OnModuleInit {
     const price = Math.max(0, Number(data.price) || 0);
     const originalPrice = Math.max(price, Number(data.originalPrice || data.original_price) || price);
     const discountPercent = originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
+    const promoLabel = this.normalizePromoLabelInput(data.promoLabel ?? data.promo_label);
     
     // Bảo vệ URL ảnh & video độc (Bỏ link Unsplash cố định theo N-05)
     const rawImage = data.image || data.thumbnail || '';
@@ -925,22 +948,22 @@ export class CoursesService implements OnModuleInit {
       INSERT INTO courses (
         id, slug, product_type, category_id, category_name, tag_badge, type_badge, title,
         rating, reviews_count, students_count, last_updated,
-        price, original_price, discount_percent, image, video_demo_duration, video_url,
+        price, original_price, discount_percent, promo_label, image, video_demo_duration, video_url,
         benefits, curriculum, bank_info, resource_link, status,
         seo_title, seo_description, og_image, is_featured, views_count, buyers_count, created_at
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8,
         5.0, '1.2k đánh giá', '100+ học viên đã học', 'Cập nhật 2026',
-        $9, $10, $11, $12, $13, $14,
-        $15, $16, $17, $18, $19,
-        $20, $21, $22, $23, 0, 0, NOW()
+        $9, $10, $11, $12, $13, $14, $15,
+        $16, $17, $18, $19, $20,
+        $21, $22, $23, $24, 0, 0, NOW()
       )
       RETURNING *
     `;
 
     const res = await this.db.query(query, [
       id, slug, productType, categoryId, categoryName, shortDescription, typeBadge, title,
-      price, originalPrice, discountPercent, image, duration, videoUrl,
+      price, originalPrice, discountPercent, promoLabel, image, duration, videoUrl,
       JSON.stringify(benefits), JSON.stringify(curriculum), JSON.stringify(bankInfo), resourceLink, status,
       seoTitle, seoDescription, ogImage, isFeatured,
     ]);
@@ -1029,6 +1052,15 @@ export class CoursesService implements OnModuleInit {
       ? Math.max(price, Number(data.originalPrice ?? data.original_price))
       : current.original_price;
     const discountPercent = originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : current.discount_percent;
+    const hasPromoLabelKey =
+      Object.prototype.hasOwnProperty.call(data, 'promoLabel') ||
+      Object.prototype.hasOwnProperty.call(data, 'promo_label');
+    const rawPromoLabel = Object.prototype.hasOwnProperty.call(data, 'promoLabel')
+      ? data.promoLabel
+      : data.promo_label;
+    const promoLabel = hasPromoLabelKey
+      ? this.normalizePromoLabelInput(rawPromoLabel)
+      : (current.promo_label ?? null);
     
     // Bảo vệ URL ảnh & video độc khi cập nhật
     const rawImage = data.image ?? data.thumbnail ?? current.image;
@@ -1182,8 +1214,9 @@ export class CoursesService implements OnModuleInit {
           og_image = $18,
           benefits = $19,
           curriculum = $20,
-          is_featured = $21
-      WHERE id = $22
+          is_featured = $21,
+          promo_label = $22
+      WHERE id = $23
       RETURNING *
     `;
 
@@ -1191,7 +1224,7 @@ export class CoursesService implements OnModuleInit {
       title, slug, productType, categoryId, categoryName, shortDescription, typeBadge,
       price, originalPrice, discountPercent, image, duration, videoUrl,
       resourceLink, status, seoTitle, seoDescription, ogImage,
-      JSON.stringify(benefits), JSON.stringify(curriculum), isFeatured, targetId,
+      JSON.stringify(benefits), JSON.stringify(curriculum), isFeatured, promoLabel, targetId,
     ]);
 
     // Tự động cập nhật chuyển hướng 301 an toàn nếu đổi slug hoặc đổi loại sản phẩm (Ebook <-> Khóa học)
@@ -1440,6 +1473,9 @@ export class CoursesService implements OnModuleInit {
       price: row.price,
       originalPrice: row.original_price,
       discountPercent: row.discount_percent,
+      promoLabel:
+        (typeof row.promo_label === 'string' ? row.promo_label.trim() : '') ||
+        CoursesService.DEFAULT_PROMO_LABEL,
       image: normalizedImage,
       videoDemoTitle: (row.video_demo_title || 'Xem video demo bài giảng').replace(/\s*\(\s*\d+\s*phút\s*\)/gi, '').trim(),
       videoDemoDuration: totalDuration,

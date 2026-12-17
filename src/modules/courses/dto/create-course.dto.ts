@@ -34,6 +34,10 @@ export class CreateCourseDto {
   discountPercent?: number;
 
   @IsString()
+  @IsOptional()
+  promoLabel?: string;
+
+  @IsString()
   @IsNotEmpty()
   image: string;
 

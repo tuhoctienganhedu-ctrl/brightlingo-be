@@ -57,6 +57,21 @@ export interface BookChapterItem {
   chapterNumber: string;
   title: string;
   summary: string;
+  subItems?: string[];
+}
+
+export interface PreviewSectionItem {
+  id: string;
+  title: string;
+  lead: string;
+  listIntro?: string;
+  bullets: string[];
+  closingParagraphs: string[];
+  calloutHeading?: string;
+  calloutIntro?: string;
+  calloutBullets: string[];
+  isCollapsible?: boolean;
+  expandLabel?: string;
 }
 
 export interface BonusGiftItem {
@@ -169,6 +184,8 @@ export interface LandingContentConfig {
     previewExpandLabel: string;
     previewSection12Title: string;
     previewSection12Body: string;
+    /** Danh sách mục cha -> con động của Đọc thử Chương 1 (ưu tiên render nếu tồn tại) */
+    previewSections?: PreviewSectionItem[];
     previewFooterPrompt: string;
     previewFooterCtaText: string;
     previewFooterCtaHref: string;
@@ -216,7 +233,7 @@ export const DEFAULT_FAQ_LIST: LandingFaqItem[] = [
   {
     question: 'Mình có bắt buộc phải nói giọng Mỹ không?',
     answer:
-      'Không. Sách thiên về giọng Mỹ vì tác giả nói giọng Mỹ, nhưng bạn có thể học bất kỳ accent nào. Mục tiêu quan trọng nhất là nói rõ ràng, chính xác, và hiểu mọi thứ bạn nghe mà không cần phụ đề. Nếu muốn đi xa hơn về giọng Mỹ, bạn có khóa phát âm đi kèm làm quà tặng.',
+      'Không. Sách thiên về giọng Mỹ vì tác giả nói giọng Mỹ, nhưng bạn có thể học bất kỳ accent nào. Mục tiêu quan trọng nhất là nói rõ ràng, chính xác, và hiểu phần lớn nội dung bạn nghe mà không cần phụ đề. Nếu muốn đi xa hơn về giọng Mỹ, bạn có khóa phát âm đi kèm làm quà tặng.',
   },
   {
     question: 'Mình ngại nói chuyện với người khác thì sao?',
@@ -679,7 +696,7 @@ export const DEFAULT_LANDING_CONTENT: LandingContentConfig = {
     previewGoalBullets: [
       'nói tiếng Anh rõ ràng và chính xác',
       'nói được điều bạn muốn nói một cách tự nhiên',
-      'hiểu mọi thứ bạn nghe mà không cần phụ đề.',
+      'hiểu phần lớn nội dung bạn nghe mà không cần phụ đề.',
     ],
     previewExpandLabel: 'Đọc tiếp mục 1.2',
     previewSection12Title:
@@ -752,14 +769,155 @@ type PartialLandingContent = {
 };
 
 /**
+ * Merge một section object với giá trị mặc định:
+ * - Chỉ fallback về default khi giá trị lưu là undefined hoặc null.
+ * - Tôn trọng hoàn toàn chuỗi rỗng "" hoặc mảng rỗng [] nếu Admin chủ động xóa.
+ */
+function mergeSectionWithDefaults<T extends Record<string, any>>(
+  defaults: T,
+  saved?: Partial<T> | null,
+): T {
+  const result: Record<string, any> = structuredClone(defaults);
+  if (!saved || typeof saved !== 'object') {
+    return result as T;
+  }
+  for (const [key, value] of Object.entries(saved)) {
+    if (value !== undefined && value !== null) {
+      result[key] = value;
+    }
+  }
+  return result as T;
+}
+
+export function buildLegacyPreviewSections(
+  book: Pick<
+    LandingContentConfig['bookContentAndGifts'],
+    | 'previewSection11Title'
+    | 'previewSection11Lead'
+    | 'previewSection11ListIntro'
+    | 'previewSection11Bullets'
+    | 'previewSection11ClosingParagraphs'
+    | 'previewGoalHeading'
+    | 'previewGoalIntro'
+    | 'previewGoalBullets'
+    | 'previewExpandLabel'
+    | 'previewSection12Title'
+    | 'previewSection12Body'
+  >,
+): PreviewSectionItem[] {
+  const sections: PreviewSectionItem[] = [];
+
+  const hasSection11 =
+    Boolean(book.previewSection11Title?.trim()) ||
+    Boolean(book.previewSection11Lead?.trim()) ||
+    (book.previewSection11Bullets || []).some((b) => b.trim()) ||
+    (book.previewSection11ClosingParagraphs || []).some((p) => p.trim()) ||
+    Boolean(book.previewGoalHeading?.trim()) ||
+    (book.previewGoalBullets || []).some((g) => g.trim());
+
+  if (hasSection11) {
+    sections.push({
+      id: 'preview-sec-1-1',
+      title: book.previewSection11Title || '',
+      lead: book.previewSection11Lead || '',
+      listIntro: book.previewSection11ListIntro || '',
+      bullets: Array.isArray(book.previewSection11Bullets)
+        ? [...book.previewSection11Bullets]
+        : [],
+      closingParagraphs: Array.isArray(book.previewSection11ClosingParagraphs)
+        ? [...book.previewSection11ClosingParagraphs]
+        : [],
+      calloutHeading: book.previewGoalHeading || '',
+      calloutIntro: book.previewGoalIntro || '',
+      calloutBullets: Array.isArray(book.previewGoalBullets)
+        ? [...book.previewGoalBullets]
+        : [],
+      isCollapsible: false,
+      expandLabel: '',
+    });
+  }
+
+  const hasSection12 =
+    Boolean(book.previewSection12Title?.trim()) ||
+    Boolean(book.previewSection12Body?.trim());
+
+  if (hasSection12) {
+    sections.push({
+      id: 'preview-sec-1-2',
+      title: book.previewSection12Title || '',
+      lead: book.previewSection12Body || '',
+      listIntro: '',
+      bullets: [],
+      closingParagraphs: [],
+      calloutHeading: '',
+      calloutIntro: '',
+      calloutBullets: [],
+      isCollapsible: true,
+      expandLabel: book.previewExpandLabel || 'Đọc tiếp mục 1.2',
+    });
+  }
+
+  return sections;
+}
+
+function normalizeBookContentAndGifts(
+  defaults: LandingContentConfig['bookContentAndGifts'],
+  saved?: Partial<LandingContentConfig['bookContentAndGifts']> | null,
+): LandingContentConfig['bookContentAndGifts'] {
+  const merged = mergeSectionWithDefaults(defaults, saved);
+  merged.chapters = (Array.isArray(merged.chapters) ? merged.chapters : []).map(
+    (ch, idx) => ({
+      id: typeof ch?.id === 'string' && ch.id.trim() ? ch.id : `chapter-${idx + 1}`,
+      chapterNumber:
+        typeof ch?.chapterNumber === 'string' && ch.chapterNumber.trim()
+          ? ch.chapterNumber
+          : String(idx + 1).padStart(2, '0'),
+      title: typeof ch?.title === 'string' ? ch.title : '',
+      summary: typeof ch?.summary === 'string' ? ch.summary : '',
+      subItems: Array.isArray(ch?.subItems)
+        ? ch.subItems.map((s) => String(s ?? ''))
+        : [],
+    }),
+  );
+
+  const savedPreviewSections = saved?.previewSections;
+  merged.previewSections = Array.isArray(savedPreviewSections)
+    ? savedPreviewSections.map((sec, idx) => ({
+        id: typeof sec?.id === 'string' && sec.id.trim() ? sec.id : `preview-sec-${idx + 1}`,
+        title: typeof sec?.title === 'string' ? sec.title : '',
+        lead: typeof sec?.lead === 'string' ? sec.lead : '',
+        listIntro: typeof sec?.listIntro === 'string' ? sec.listIntro : '',
+        bullets: Array.isArray(sec?.bullets) ? sec.bullets.map((b) => String(b ?? '')) : [],
+        closingParagraphs: Array.isArray(sec?.closingParagraphs)
+          ? sec.closingParagraphs.map((p) => String(p ?? ''))
+          : [],
+        calloutHeading: typeof sec?.calloutHeading === 'string' ? sec.calloutHeading : '',
+        calloutIntro: typeof sec?.calloutIntro === 'string' ? sec.calloutIntro : '',
+        calloutBullets: Array.isArray(sec?.calloutBullets)
+          ? sec.calloutBullets.map((b) => String(b ?? ''))
+          : [],
+        isCollapsible: Boolean(sec?.isCollapsible),
+        expandLabel: typeof sec?.expandLabel === 'string' ? sec.expandLabel : '',
+      }))
+    : buildLegacyPreviewSections(merged);
+
+  return merged;
+}
+
+/**
  * Hợp nhất dữ liệu landing_content lưu trong DB với giá trị mặc định.
- * Giữ nguyên mảng rỗng [] nếu Admin chủ động xóa toàn bộ mục trong một khối.
+ * Giữ nguyên mảng rỗng [] hoặc chuỗi rỗng "" nếu Admin chủ động xóa toàn bộ mục trong một khối.
  */
 export function mergeLandingContent(
   saved: PartialLandingContent | null | undefined,
 ): LandingContentConfig {
   if (!saved || typeof saved !== 'object') {
-    return structuredClone(DEFAULT_LANDING_CONTENT);
+    const fresh = structuredClone(DEFAULT_LANDING_CONTENT);
+    fresh.bookContentAndGifts = normalizeBookContentAndGifts(
+      DEFAULT_LANDING_CONTENT.bookContentAndGifts,
+      null,
+    );
+    return fresh;
   }
 
   const rawFilter = String(saved.catalogDefaultFilter || '').toUpperCase();
@@ -774,33 +932,30 @@ export function mergeLandingContent(
         ? saved.checkoutCourseSlug.trim()
         : DEFAULT_LANDING_CONTENT.checkoutCourseSlug,
     catalogDefaultFilter,
-    hero: {
-      ...DEFAULT_LANDING_CONTENT.hero,
-      ...(saved.hero ?? {}),
-    },
-    painAndCauses: {
-      ...DEFAULT_LANDING_CONTENT.painAndCauses,
-      ...(saved.painAndCauses ?? {}),
-    },
-    connectedSpeech: {
-      ...DEFAULT_LANDING_CONTENT.connectedSpeech,
-      ...(saved.connectedSpeech ?? {}),
-    },
-    authorAndFeedback: {
-      ...DEFAULT_LANDING_CONTENT.authorAndFeedback,
-      ...(saved.authorAndFeedback ?? {}),
-    },
-    roadmapAndAudience: {
-      ...DEFAULT_LANDING_CONTENT.roadmapAndAudience,
-      ...(saved.roadmapAndAudience ?? {}),
-    },
-    bookContentAndGifts: {
-      ...DEFAULT_LANDING_CONTENT.bookContentAndGifts,
-      ...(saved.bookContentAndGifts ?? {}),
-    },
-    communityAndFinalCta: {
-      ...DEFAULT_LANDING_CONTENT.communityAndFinalCta,
-      ...(saved.communityAndFinalCta ?? {}),
-    },
+    hero: mergeSectionWithDefaults(DEFAULT_LANDING_CONTENT.hero, saved.hero),
+    painAndCauses: mergeSectionWithDefaults(
+      DEFAULT_LANDING_CONTENT.painAndCauses,
+      saved.painAndCauses,
+    ),
+    connectedSpeech: mergeSectionWithDefaults(
+      DEFAULT_LANDING_CONTENT.connectedSpeech,
+      saved.connectedSpeech,
+    ),
+    authorAndFeedback: mergeSectionWithDefaults(
+      DEFAULT_LANDING_CONTENT.authorAndFeedback,
+      saved.authorAndFeedback,
+    ),
+    roadmapAndAudience: mergeSectionWithDefaults(
+      DEFAULT_LANDING_CONTENT.roadmapAndAudience,
+      saved.roadmapAndAudience,
+    ),
+    bookContentAndGifts: normalizeBookContentAndGifts(
+      DEFAULT_LANDING_CONTENT.bookContentAndGifts,
+      saved.bookContentAndGifts,
+    ),
+    communityAndFinalCta: mergeSectionWithDefaults(
+      DEFAULT_LANDING_CONTENT.communityAndFinalCta,
+      saved.communityAndFinalCta,
+    ),
   };
 }

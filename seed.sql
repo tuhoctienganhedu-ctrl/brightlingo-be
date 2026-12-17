@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS courses (
     price INT NOT NULL,
     original_price INT NOT NULL,
     discount_percent INT DEFAULT 0,
+    promo_label VARCHAR(120),
     image TEXT NOT NULL,
     video_demo_title VARCHAR(255) DEFAULT 'Xem video demo bài giảng (2 phút)',
     video_demo_duration VARCHAR(50) DEFAULT '2:15',
